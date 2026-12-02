@@ -89,6 +89,22 @@
         <EmbeddedResource Include="..\BD.WTTS.Client.Avalonia\UI\Assets\Log.xshd" LogicalName="Log.xshd" />
     </ItemGroup>
 
+	<!-- 各审查任务按需把生产源码链接进测试程序集；对应 props 文件不存在时跳过 -->
+	<Import Project="CompileLinks.RP01.props" Condition="Exists('CompileLinks.RP01.props')" />
+	<Import Project="CompileLinks.RP02.props" Condition="Exists('CompileLinks.RP02.props')" />
+	<Import Project="CompileLinks.ACC03.props" Condition="Exists('CompileLinks.ACC03.props')" />
+	<Import Project="CompileLinks.ACC04.props" Condition="Exists('CompileLinks.ACC04.props')" />
+	<Import Project="CompileLinks.CL05.props" Condition="Exists('CompileLinks.CL05.props')" />
+	<Import Project="CompileLinks.CL06.props" Condition="Exists('CompileLinks.CL06.props')" />
+	<Import Project="CompileLinks.CL07.props" Condition="Exists('CompileLinks.CL07.props')" />
+	<Import Project="CompileLinks.CL08.props" Condition="Exists('CompileLinks.CL08.props')" />
+	<Import Project="CompileLinks.AV09.props" Condition="Exists('CompileLinks.AV09.props')" />
+	<Import Project="CompileLinks.AV10.props" Condition="Exists('CompileLinks.AV10.props')" />
+	<Import Project="CompileLinks.AU11.props" Condition="Exists('CompileLinks.AU11.props')" />
+	<Import Project="CompileLinks.GM12.props" Condition="Exists('CompileLinks.GM12.props')" />
+	<Import Project="CompileLinks.AS13.props" Condition="Exists('CompileLinks.AS13.props')" />
+	<Import Project="CompileLinks.PB14.props" Condition="Exists('CompileLinks.PB14.props')" />
+
 	<Import Project="..\TFM_NETX_WINDOWS.props" />
 
 </Project>
