@@ -220,9 +220,12 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
     public static async void EditAppInfoClick(SteamApp app)
     {
         if (app == null) return;
-        var vm = new EditAppInfoPageViewModel(app);
+        EditAppInfoPageViewModel? vm = null;
         try
         {
+            // 构造函数会读取原始编辑值、生成启动项路径并创建命令，同样可能抛异常：
+            // 必须放在 try 内，否则 finally 不会执行，异常也会从 async void 冒泡终止进程
+            vm = new EditAppInfoPageViewModel(app);
             if (await IWindowManager.Instance.ShowTaskDialogAsync(vm, Strings.GameList_EditAppInfo,
                 pageContent: new EditAppInfoPage(), okButtonText: Strings.L10nGames_SaveLocalEdit,
                 isCancelButton: true, cancelCloseAction: () => vm.IsChangingImage, disableScroll: true))
@@ -235,7 +238,7 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
         }
         finally
         {
-            vm.DisposeEditor();
+            vm?.DisposeEditor();
         }
     }
 

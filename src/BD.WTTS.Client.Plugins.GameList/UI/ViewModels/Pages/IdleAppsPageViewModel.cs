@@ -123,42 +123,47 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
 
     public async void RunOrStopAllButton_Click()
     {
-        if (!SteamTool.IsRunningSteamProcess)
-        {
-            await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
-            return;
-        }
-        if (RunLoaingState)
-        {
-            Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
-            return;
-        }
-
-        RunLoaingState = true;
+        // 整个方法体都在 try 内：Steam 未运行时的提示框同样可能失败，
+        // async void 的异常抛回 UI 线程后只会记录并终止进程
         try
         {
-            var start = !RunState;
-            for (var index = 0; index < IdleGameList.Count; index++)
+            if (!SteamTool.IsRunningSteamProcess)
             {
-                var app = IdleGameList[index];
-                if (start)
-                    IdleGameList[index] = SteamConnectService.Current.StartIdleApp(app);
-                else
-                {
-                    SteamConnectService.Current.StopIdleApp(app.AppId);
-                    app.Process = null;
-                }
+                await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
+                return;
             }
-            Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+            if (RunLoaingState)
+            {
+                Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
+                return;
+            }
+
+            RunLoaingState = true;
+            try
+            {
+                var start = !RunState;
+                for (var index = 0; index < IdleGameList.Count; index++)
+                {
+                    var app = IdleGameList[index];
+                    if (start)
+                        IdleGameList[index] = SteamConnectService.Current.StartIdleApp(app);
+                    else
+                    {
+                        SteamConnectService.Current.StopIdleApp(app.AppId);
+                        app.Process = null;
+                    }
+                }
+                Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+            }
+            finally
+            {
+                RunLoaingState = false;
+                ChangeRunTxt();
+            }
         }
         catch (Exception ex)
         {
             ex.LogAndShowT(nameof(IdleAppsPageViewModel));
-        }
-        finally
-        {
-            RunLoaingState = false;
-            ChangeRunTxt();
         }
     }
 
