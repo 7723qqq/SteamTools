@@ -77,7 +77,7 @@ sealed class DnsAnalysisServiceImpl
         var question = new DnsQuestion(url, QueryType.A);
         var client = GetClient(dnsServers);
         var result = dnsServers is { Length: > 1 }
-            ? await client.QueryAsync(question, new DnsQueryAndServerOptions(dnsServers) { UseCache = false }, cancellationToken)
+            ? await client.QueryAsync(question, CreateMultiServerOptions(dnsServers), cancellationToken)
             : await client.QueryAsync(question, cancellationToken);
         return result.HasError ? 0 : result.Answers.ARecords().FirstOrDefault()?.InitialTimeToLive ?? 0;
     }
@@ -104,6 +104,23 @@ sealed class DnsAnalysisServiceImpl
             return dnsServers[0].ToString();
         return string.Join(',', Array.ConvertAll(dnsServers, static x => x.ToString()));
     }
+
+    /// <summary>
+    /// 多 DNS 服务器查询参数
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DnsQueryAndServerOptions"/> 自带 <c>Timeout=5s</c>、<c>Retries=2</c>，
+    /// 会覆盖 <see cref="LookupClientOptions"/> 上配置的 <see cref="DnsLookupTimeout"/> 与 0 重试；
+    /// 而 Retries 是「单个服务器的重试次数」，两个服务器都无响应时最长会阻塞 2×(2+1)×5s。
+    /// 这里与单服务器路径保持一致：每个服务器只试一次、单次超时 2s，仍然会依次尝试下一个服务器。
+    /// </remarks>
+    static DnsQueryAndServerOptions CreateMultiServerOptions(IPAddress[] servers)
+        => new(servers)
+        {
+            UseCache = false,
+            Retries = 0,
+            Timeout = DnsLookupTimeout,
+        };
 
     void CacheDnsResult(DnsCacheKey key, IPAddress[] addresses, int ttlSeconds)
     {
@@ -154,7 +171,7 @@ sealed class DnsAnalysisServiceImpl
         }
 
         var options = dnsServers.Length > 1
-            ? multiServerOptions.GetOrAdd(dnsServers, static s => new DnsQueryAndServerOptions(s) { UseCache = false })
+            ? multiServerOptions.GetOrAdd(dnsServers, static s => CreateMultiServerOptions(s))
             : null;
         var client = GetClient(dnsServers);
 
