@@ -593,15 +593,12 @@
 			<spp:ProxyChartView Margin="5,0" />
 
 			<!--  游戏加速  -->
-			<Panel x:DataType="spp:GameAcceleratorPageViewModel">
-				<Panel.DataContext>
-					<spp:GameAcceleratorPageViewModel />
-				</Panel.DataContext>
+			<Panel x:Name="GameAcceleratorPanel" x:DataType="spp:GameAcceleratorPageViewModel">
 				<spp:ContentLoader
 					IsLoading="{Binding Source={x:Static s:GameAcceleratorService.Current}, Path=IsLoadingGames, Mode=OneWay}"
 					IsShowNoResultText="{Binding !!!Games.Count}"
 					IsVisible="{Binding Source={x:Static s:GameAcceleratorService.Current}, Path=!CurrentAcceleratorGame.IsAccelerated}"
-					NoResultMessage="{x:Static spp:Strings.GameAccelerator_GamesEmptyTip}}">
+					NoResultMessage="{x:Static spp:Strings.GameAccelerator_GamesEmptyTip}">
 					<ScrollViewer
 						Name="GameScrollViewer"
 						Padding="0,0,10,0"

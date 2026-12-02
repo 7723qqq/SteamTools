@@ -26,6 +26,9 @@ public partial class AcceleratorPage2 : PageBase<AcceleratorPageViewModel>
         InitializeComponent();
         this.SetViewModel<AcceleratorPageViewModel>(true);
 
+        // 页面每次导航都会重建，游戏加速视图模型使用缓存实例，避免每次导航都新增一条对单例游戏缓存的订阅
+        GameAcceleratorPanel.DataContext = IViewModelManager.Instance.Get<GameAcceleratorPageViewModel>();
+
         for (int i = 0; i < AcceleratorTabs.Items.Count; i++)
         {
             var item = AcceleratorTabs.Items[i];

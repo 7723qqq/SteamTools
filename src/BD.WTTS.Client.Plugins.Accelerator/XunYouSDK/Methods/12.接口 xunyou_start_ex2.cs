@@ -49,7 +49,7 @@ partial class XunYouSDK // 12.接口 xunyou_start_ex2
             int area_name_len = areaName?.Length ?? 0;
             int svr_name_len = svrName?.Length ?? 0;
             int openid_len = openid?.Length ?? 0;
-            int nickname_len = openid?.Length ?? 0;
+            int nickname_len = nickname?.Length ?? 0;
 
             result = xunyou_start_ex2(appId, openid, openid_len,
                 userType, channel_no, channel_no.Length,
