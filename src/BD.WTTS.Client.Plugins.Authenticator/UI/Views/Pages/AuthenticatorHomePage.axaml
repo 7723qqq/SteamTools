@@ -255,10 +255,11 @@
                     VerticalAlignment="Center"
                     Orientation="Horizontal"
                     Spacing="5">
+                    <!--  Auths 是搜索过滤后的集合：保险库为空显示「没有令牌」，有搜索词但无匹配时显示「无搜索结果」  -->
                     <TextBlock
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Text="{x:Static spp:Strings.LocalAuth_NoAuthTip}"
+                        Text="{Binding NoResultText}"
                         TextWrapping="Wrap" />
                 </StackPanel>
             </spp:ContentLoader.NoResultMessage>
