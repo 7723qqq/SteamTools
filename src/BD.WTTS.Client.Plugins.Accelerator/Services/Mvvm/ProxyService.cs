@@ -814,26 +814,24 @@ public sealed partial class ProxyService
     public async Task AddNewScriptAsync(string filePath)
     {
         var fileInfo = new FileInfo(filePath);
-        if (fileInfo.Exists)
+        if (!fileInfo.Exists)
+        {
+            // $"文件不存在:{filePath}";
+            Toast.Show(ToastIcon.Error, Strings.Script_FileError_.Format(filePath));
+            return;
+        }
+
+        try
         {
             var info = await scriptManager.ReadScriptAsync(filePath);
             //ScriptDTO.TryParse(filename, out ScriptDTO? info);
-            if (info != null)
+            var scriptItem = info == null ? null : ProxyScripts.Items.FirstOrDefault(x => x.Name == info.Name);
+            if (scriptItem != null)
             {
-                var scriptItem = ProxyScripts.Items.FirstOrDefault(x => x.Name == info.Name);
-                if (scriptItem != null)
+                // 必须 await，否则 ContinueWith 返回的 Task 无观察者，前置与内层异常都会被静默吞掉
+                if (await MessageBox.ShowAsync(Strings.Script_ReplaceTips, button: MessageBox.Button.OKCancel) == MessageBox.Result.OK)
                 {
-                    var result = MessageBox.ShowAsync(Strings.Script_ReplaceTips, button: MessageBox.Button.OKCancel).ContinueWith(async (s) =>
-                    {
-                        if (s.Result == MessageBox.Result.OK)
-                        {
-                            await AddNewScriptAsync(fileInfo, info, scriptItem);
-                        }
-                    });
-                }
-                else
-                {
-                    await AddNewScriptAsync(fileInfo, info);
+                    await AddNewScriptAsync(fileInfo, info, scriptItem);
                 }
             }
             else
@@ -841,10 +839,9 @@ public sealed partial class ProxyService
                 await AddNewScriptAsync(fileInfo, info);
             }
         }
-        else
+        catch (Exception ex)
         {
-            // $"文件不存在:{filePath}";
-            Toast.Show(ToastIcon.Error, Strings.Script_FileError_.Format(filePath));
+            ex.LogAndShowT(nameof(ProxyService));
         }
     }
 
