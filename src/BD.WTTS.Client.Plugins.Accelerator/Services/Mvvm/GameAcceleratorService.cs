@@ -499,6 +499,11 @@ public sealed partial class GameAcceleratorService
                     app.IsAccelerating = false;
                 }
             }
+            else
+            {
+                // 调用后端失败时必须复位，否则界面一直处于加速中且无法再次触发
+                app.IsAccelerating = false;
+            }
         }
         else
         {
@@ -515,6 +520,11 @@ public sealed partial class GameAcceleratorService
                     app.IsAccelerating = false;
                     Toast.Show(ToastIcon.Error, Strings.L10nAccel_106);
                 }
+            }
+            else
+            {
+                // 调用后端失败时必须复位，否则界面一直处于加速中且无法再次触发
+                app.IsAccelerating = false;
             }
         }
     }

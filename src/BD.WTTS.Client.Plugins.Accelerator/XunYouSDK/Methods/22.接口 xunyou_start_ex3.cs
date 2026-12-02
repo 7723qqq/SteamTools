@@ -2,6 +2,9 @@ namespace Mobius;
 
 partial class XunYouSDK // 22.接口 xunyou_start_ex3
 {
+    // 保持回调委托的引用，防止 GC 回收后原生层仍持有函数指针
+    static XunYouDownLoadCallback? globalXunYouDownLoadCallback_xunyou_start_ex3;
+
     /// <summary>
     /// <list type="table">
     /// <item>此接口支持自动登录，对指定启动游戏，并对传入的游戏分区进行加速（Jwt）。</item>
@@ -42,14 +45,14 @@ partial class XunYouSDK // 22.接口 xunyou_start_ex3
         {
             var xunyou_callback = callback is null ? null :
                 (delegate* unmanaged[Stdcall]<int, nint, int>)Marshal.GetFunctionPointerForDelegate(
-                    globalXunYouDownLoadCallback_xunyou_start_ex2 = callback);
+                    globalXunYouDownLoadCallback_xunyou_start_ex3 = callback);
             int install_path_len = installPath?.Length ?? 0;
             int area_name_len = areaName?.Length ?? 0;
             int svr_name_len = svrName?.Length ?? 0;
             int jwt_len = jwt?.Length ?? 0;
-            int nickname_len = jwt?.Length ?? 0;
+            int nickname_len = nickname?.Length ?? 0;
 
-            result = xunyou_start_ex2(appId, jwt, jwt_len,
+            result = xunyou_start_ex3(appId, jwt, jwt_len,
                 userType, channel_no, channel_no.Length,
                 nickname, nickname_len, show,
                 gameid,

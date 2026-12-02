@@ -123,7 +123,9 @@ static class WinDivertInitHelper
         //        return;
         //    }
         //}
-        IsSupported = false;
+        // 库文件不可用时才标记为不支持，初始化成功时保留静态构造函数中的支持状态
+        if (libraryPath == null || !File.Exists(libraryPath))
+            IsSupported = false;
     }
 
     /// <summary>
