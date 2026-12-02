@@ -1,0 +1,37 @@
+<Project>
+  <ItemGroup>
+    <!-- PB14 回归测试需要链接的发布工具生产源码（都是无重依赖的小类型） -->
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Helpers\PublishFileHashHelper.cs">
+      <LinkBase>Helpers</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Helpers\NativePackageStateKey.cs">
+      <LinkBase>Helpers</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Helpers\PublishTimestampResolver.cs">
+      <LinkBase>Helpers</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Helpers\PublishPackagePath.cs">
+      <LinkBase>Helpers</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Helpers\ProcessHelper.cs">
+      <LinkBase>Helpers</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Commands\BsdiffPatchApplier.cs">
+      <LinkBase>Commands</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Tools.Publish\Models\BsdiffPatch\PatchBundleInfo.cs">
+      <LinkBase>Models</LinkBase>
+    </Compile>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- BsdiffPatchApplier 使用 bsdiff 与 MemoryPack 源生成序列化 -->
+    <PackageReference Include="BsDiff" />
+    <PackageReference Include="MemoryPack" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 生产工程经 ImplicitUsings.MessagePack.cs 提供的全局 using 与别名 -->
+    <Using Include="MemoryPack" />
+    <Using Include="MemoryPack.MemoryPackableAttribute" Alias="MP2Obj" />
+    <Using Include="MemoryPack.MemoryPackOrderAttribute" Alias="MP2Key" />
+  </ItemGroup>
+</Project>

@@ -11,6 +11,7 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
     public IAuthenticatorDTO AuthData { get; set; }
 
     Timer? _progressTimer;
+    string? hotpCode;
     readonly IDisposable selectionSubscription;
     readonly WinAuth.SteamAuthenticator? liveSteamAuthenticator;
     readonly ushort liveAuthenticatorId;
@@ -33,11 +34,28 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
 
     public async Task CopyCode()
     {
-        if (AuthData.Value?.CurrentCode != null)
+        // 复用显示会话内已算出的验证码：HOTP 每读一次 CurrentCode 都会推进计数器，
+        // 复制时再读一次既会把计数器多推一次，剪贴板里也不是用户看到的那个验证码。
+        var code = ReadDisplayCode();
+        if (code != null)
         {
-            await Clipboard2.SetTextAsync(AuthData.Value?.CurrentCode);
+            await Clipboard2.SetTextAsync(code);
             Toast.Show(ToastIcon.Success, Strings.LocalAuth_CopyAuthTip + AuthName);
         }
+    }
+
+    /// <summary>
+    /// 读取用于显示与复制的验证码。
+    /// </summary>
+    /// <remarks>
+    /// HOTP 的 <c>CurrentCode</c> 每次读取都会推进计数器，而界面每秒刷新一次；不缓存的话仅仅把卡片
+    /// 显示出来就会把计数器推离服务端，所以一次显示会话内只计算一次。
+    /// </remarks>
+    internal string? ReadDisplayCode()
+    {
+        var value = AuthData.Value;
+        if (value == null) return null;
+        return value is WinAuth.HOTPAuthenticator ? hotpCode ??= value.CurrentCode : value.CurrentCode;
     }
 
     public AuthenticatorItemModel(IAuthenticatorDTO authenticatorDto)
@@ -71,7 +89,7 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
         {
             var period = AuthData.Value.Period;
             var remaining = period - (int)((AuthData.Value.ServerTime % (period * 1000L)) / 1000L);
-            var code = AuthData.Value.CurrentCode;
+            var code = ReadDisplayCode();
             MainThread2.BeginInvokeOnMainThread(() =>
             {
                 if (!disposed && isVisible && IsSelected)
@@ -93,6 +111,7 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
     {
         if (AuthData.Value == null || disposed || !isVisible) return;
         IsShowCode = true;
+        hotpCode = null;
 
         _progressTimer ??= new Timer(ShowCode, AuthData.Id, 0, 1000);
     }
@@ -101,6 +120,7 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
     {
         _progressTimer?.Dispose();
         _progressTimer = null;
+        hotpCode = null;
         Code = DefaultCode;
         IsShowCode = false;
     }

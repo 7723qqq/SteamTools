@@ -34,6 +34,7 @@ public enum CloudFileType
     DEB,
     RPM,
     APK,
+    Zip,
 
     #endregion
 

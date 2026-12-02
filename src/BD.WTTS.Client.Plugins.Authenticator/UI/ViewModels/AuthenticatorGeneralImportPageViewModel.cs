@@ -231,11 +231,37 @@ public partial class AuthenticatorGeneralImportPageViewModel
                 Toast.Show(ToastIcon.Info, Strings.L10nAuthIdle_Text080);
             }
             else
-                CurrentCode = importAuthenticatorValueDto.CurrentCode;
+                CurrentCode = ReadVerificationCode(importAuthenticatorValueDto);
         }
         catch (Exception ex)
         {
             ex.LogAndShowT();
+        }
+    }
+
+    /// <summary>
+    /// 读取仅用于核对的验证码，不改动令牌本身的状态。
+    /// </summary>
+    /// <remarks>
+    /// HOTP 的 <c>CurrentCode</c> 总是先把计数器自增再计算：直接读取会把用户指定的计数器 N 改写成 N+1
+    /// （随后被 <see cref="Import"/> 写入保险库），显示的也是 code(N+1)，而标准 HOTP 设备在计数器 N 时
+    /// 显示的是 code(N)，核对永远对不上。这里按用户指定的计数器计算 code(N)，并在读完后还原计数器。
+    /// </remarks>
+    internal static string ReadVerificationCode(IAuthenticatorValueDTO value)
+    {
+        if (value is not HOTPAuthenticator hotp)
+            return value.CurrentCode;
+
+        var counter = hotp.Counter;
+        try
+        {
+            // 拨到 N-1，CurrentCode 自增到 N 后计算的就是设备在计数器 N 显示的 code(N)。
+            hotp.Counter = counter - 1;
+            return hotp.CurrentCode;
+        }
+        finally
+        {
+            hotp.Counter = counter;
         }
     }
 

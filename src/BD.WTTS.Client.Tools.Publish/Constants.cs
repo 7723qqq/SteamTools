@@ -1,3 +1,5 @@
+using BD.WTTS.Client.Tools.Publish.Helpers;
+
 namespace BD.WTTS.Client.Tools.Publish;
 
 #pragma warning disable IDE1006 // 命名样式
@@ -47,33 +49,11 @@ interface Constants
         await ThreadTask.Factory.StartNew(action, CancellationToken.None, options, TaskScheduler.Default).ConfigureAwait(false);
     }
 
-    static string GetPackPath(AppPublishInfo item, string fileEx)
-    {
-        var fileName = GetFileName(item, fileEx);
-        var packPath = item.DeploymentMode switch
-        {
-            DeploymentMode.SCD => Path.Combine(item.DirectoryPath, "..", fileName),
-            DeploymentMode.FDE => Path.Combine(item.DirectoryPath, "..", "..", fileName),
-            _ => throw new ArgumentOutOfRangeException(nameof(item.DeploymentMode), item.DeploymentMode, null),
-        };
-        return packPath;
-    }
+    static string GetPackPath(AppPublishInfo item, string fileEx) =>
+        PublishPackagePath.GetPackPath(item.DirectoryPath, item.DeploymentMode, fileEx);
 
-    static string GetFileName(AppPublishInfo item, string fileEx)
-    {
-        var name = item.DirectoryPath.Replace("-", "_");
-        if (name.Contains("osx_")) name = name.Replace("osx_", "macos_");
-        var version = GetVersion();
-        var fileName = item.DeploymentMode switch
-        {
-            DeploymentMode.SCD =>
-                $"{AssemblyInfo.Trademark.Replace(" ", "_")}_with_runtime_v{version}_{name}{fileEx}",
-            DeploymentMode.FDE =>
-                $"{AssemblyInfo.Trademark.Replace(" ", "_")}_v{version}_{name}{fileEx}",
-            _ => throw new ArgumentOutOfRangeException(nameof(item.DeploymentMode), item.DeploymentMode, null),
-        };
-        return fileName;
-    }
+    static string GetFileName(AppPublishInfo item, string fileEx) =>
+        PublishPackagePath.GetFileName(item.DirectoryPath, item.DeploymentMode, fileEx);
 
     /// <summary>
     /// 当前应用程序的硬编码名称，此值不可更改！

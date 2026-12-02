@@ -64,6 +64,8 @@ partial class ArchiSteamFarmWebApiServiceImpl // ApiControllers
             "Api/ASF/Exit",
             HttpMethod.Post,
             reqBody: default,
+            // 停止 ASF 时连接被拒绝属于预期情况，不弹错误提示
+            isShowResponseErrorMessage: false,
             cancellationToken: cancellationToken);
         return result!;
     }

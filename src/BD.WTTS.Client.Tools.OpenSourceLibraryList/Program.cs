@@ -46,4 +46,5 @@ do
 while (true);
 
 var bytes = Serializable.SMP2(list.OrderBy(x => x.Text).ToArray());
-File.WriteAllBytes(path.TrimEnd(".md") + ".mpo", bytes);
+// TrimEnd(".md") 会按字符集裁剪结尾，路径以 .md/.m 结尾时会被多裁掉字符
+File.WriteAllBytes(Path.ChangeExtension(path, ".mpo"), bytes);

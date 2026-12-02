@@ -220,50 +220,58 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
 
         if (string.IsNullOrEmpty(filePath)) return;
 
-        if (IOPath.TryReadAllText(filePath, out var content, out var _))
+        if (!IOPath.TryReadAllText(filePath, out var content, out var _)) return;
+
+        string authString;
+        try
         {
-            string authString;
-            try
-            {
-                authString = content.DecompressString();
-            }
-            catch
-            {
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(authString))
-            {
-                var reader = XmlReader.Create(new StringReader(authString));
-                reader.Read();
-                while (reader is { EOF: false, IsEmptyElement: true })
-                {
-                    await reader.ReadAsync();
-                }
-
-                reader.MoveToContent();
-                while (reader.EOF == false)
-                {
-                    if (reader.IsStartElement())
-                    {
-                        if (reader.Name == "Auth")
-                        {
-                            reader.Read();
-                        }
-
-                        if (reader.Name != "WinAuthAuthenticator") continue;
-                        var authDto = new AuthenticatorDTO();
-                        AuthenticatorHelper.ReadXml(authDto, reader, null);
-                        if (!await AuthenticatorHelper.SaveAuthenticator(authDto, password, isLocalProtect, verifiedWithHello)) return;
-                    }
-                    else
-                    {
-                        reader.Read();
-                        break;
-                    }
-                }
-            }
+            authString = content.DecompressString();
         }
+        catch
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(authString)) return;
+
+        await ReadWattToolKitV1XmlAsync(authString, authDto =>
+            AuthenticatorHelper.SaveAuthenticator(authDto, password, isLocalProtect, verifiedWithHello));
+    }
+
+    /// <summary>
+    /// 导入旧版备份中的每一个令牌
+    /// </summary>
+    /// <param name="xml">备份文件解压后的 XML 内容</param>
+    /// <param name="save">保存单个令牌，返回 false 时中止导入</param>
+    /// <returns>已导入的令牌数量</returns>
+    internal static async Task<int> ReadWattToolKitV1XmlAsync(string xml, Func<AuthenticatorDTO, Task<bool>> save)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml));
+        var imported = 0;
+        // ReadXml 把读取器停在它消费的元素之后的那个节点上，所以必须先判断当前节点再前进；
+        // 直接用 Read() 循环会跳过紧邻的下一个兄弟令牌，而未知元素又会让读取器停在原地死循环。
+        while (!reader.EOF)
+        {
+            if (reader.NodeType != XmlNodeType.Element || reader.Name != "WinAuthAuthenticator")
+            {
+                if (!reader.Read()) break;
+                continue;
+            }
+
+            // AuthenticatorDTO 默认带一个基类 Value，只有 ReadXml 认识的 type 才会被替换成具体令牌类型。
+            var authDto = new AuthenticatorDTO { Value = null! };
+            AuthenticatorHelper.ReadXml(authDto, reader, null);
+            if (authDto.Value == null)
+            {
+                // 未知的 type 特性会在消费元素之前被拒绝，必须手动跳过，否则会一直停在同一个元素上。
+                reader.Skip();
+                continue;
+            }
+
+            if (!await save(authDto)) break;
+            imported++;
+        }
+        return imported;
     }
 
     static async Task ImportFromWinAuthFile(string? password, bool isLocalProtect, bool verifiedWithHello)

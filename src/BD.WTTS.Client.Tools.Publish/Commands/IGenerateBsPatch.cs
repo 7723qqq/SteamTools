@@ -76,112 +76,11 @@ interface IGenerateBsPatch : ICommand
                 UploadAppVer(oldFile, newFile, platform).Wait();
                 break;
             case 5:
-                ApplyPatch(oldFile, newFile, patchFile).Wait();
+                BsdiffPatchApplier.Apply(oldFile, newFile, patchFile).Wait();
                 break;
 
         }
         Console.WriteLine("end");
-    }
-
-    /// <summary>
-    /// 应用补丁
-    /// </summary>
-    /// <param name="applyPath"></param>
-    /// <param name="saveFilePath"></param>
-    /// <param name="patchPath"></param>
-    /// <returns></returns>
-    internal static async ThreadTask ApplyPatch(string applyPath, string saveFilePath, string patchPath)
-    {
-        if (!File.Exists(patchPath))
-        {
-            Console.WriteLine("PatchPath not exists");
-            return;
-        }
-
-        if (!Directory.Exists(applyPath))
-        {
-            Console.WriteLine("ApplyPath not exists");
-            return;
-        }
-        Dictionary<string, PatchBundleInfo?>? dic;
-        await using (var fileStream = File.OpenRead(patchPath))
-        await using (var jsonData = new BrotliStream(fileStream, CompressionMode.Decompress))
-        {
-            dic = await MemoryPackSerializer.DeserializeAsync<Dictionary<string, PatchBundleInfo?>>(jsonData);
-        }
-        if (dic is null)
-        {
-            Console.WriteLine("Patch Error");
-            return;
-        }
-        if (Directory.Exists(saveFilePath))
-        {
-            Directory.Delete(saveFilePath, recursive: true);
-        }
-        Directory.CreateDirectory(saveFilePath);
-        CopyDirectory(applyPath, saveFilePath);
-        FileInfo? fileInfo = null;
-        foreach (var item in dic.Where(x => x.Value is not null))
-        {
-            PatchBundleInfo info = item.Value!;
-            if (info.PatchData is not null)
-            {
-                fileInfo = new FileInfo(Path.Combine(saveFilePath, item.Key));
-                if (!(fileInfo.Directory?.Exists ?? false))
-                    fileInfo.Directory?.Create();
-                if (info.IsFullOrPatch)
-                {
-                    File.WriteAllBytes(Path.Combine(saveFilePath, item.Key), info.PatchData);
-                }
-                else
-                {
-                    using var oldFile = File.OpenRead(Path.Combine(applyPath, item.Key));
-                    var newFile = Path.Combine(saveFilePath, item.Key);
-                    using var saveFile = File.Exists(newFile) ? File.Create(newFile) : File.OpenWrite(newFile);
-                    BinaryPatch.Apply(oldFile, () => new MemoryStream(info.PatchData), saveFile);
-                }
-            }
-        }
-        Console.WriteLine("ApplyPatch OK");
-    }
-
-    /// <summary>
-    /// 复制目录下的文件
-    /// </summary>
-    /// <param name="sourceDir"></param>
-    /// <param name="targetDir"></param>
-    /// <exception cref="DirectoryNotFoundException"></exception>
-    public static void CopyDirectory(string sourceDir, string targetDir)
-    {
-        DirectoryInfo dir = new DirectoryInfo(sourceDir);
-        DirectoryInfo[] dirs = dir.GetDirectories();
-
-        // If the source directory does not exist, throw an exception.
-        if (!dir.Exists)
-        {
-            throw new DirectoryNotFoundException($"Source directory does not exist or could not be found: {sourceDir}");
-        }
-
-        // If the destination directory does not exist, create it.
-        if (!Directory.Exists(targetDir))
-        {
-            Directory.CreateDirectory(targetDir);
-        }
-
-        // Get the files in the directory and copy them to the new location.
-        FileInfo[] files = dir.GetFiles();
-        foreach (FileInfo file in files)
-        {
-            string tempPath = Path.Combine(targetDir, file.Name);
-            file.CopyTo(tempPath, false);
-        }
-
-        // If copying subdirectories, copy them and their contents to the new location.
-        foreach (DirectoryInfo subdir in dirs)
-        {
-            string tempPath = Path.Combine(targetDir, subdir.Name);
-            CopyDirectory(subdir.FullName, tempPath);
-        }
     }
 
     /// <summary>
@@ -372,8 +271,8 @@ interface IGenerateBsPatch : ICommand
     /// <returns></returns>
     public static async ThreadTask ContrastVersion(AppPublishInfo oldFileList, AppPublishInfo newFileList, string patchFilePath)
     {
-        var oldFiles = oldFileList.Files.Where(x => !x.RelativePath.StartsWith("dotnet\\"));
-        var newFiles = newFileList.Files.Where(x => !x.RelativePath.StartsWith("dotnet\\"));
+        var oldFiles = oldFileList.Files.Where(x => !IsBundledRuntimePath(x.RelativePath));
+        var newFiles = newFileList.Files.Where(x => !IsBundledRuntimePath(x.RelativePath));
         Console.WriteLine(string.Format(ToolStrings.Get("OldFileCount"), oldFiles.Count()));
         Console.WriteLine(string.Format(ToolStrings.Get("NewFileCount"), newFiles.Count()));
         var changeList = new Dictionary<string, PatchBundleInfo?>();
@@ -446,6 +345,17 @@ interface IGenerateBsPatch : ICommand
         //fileStream.Flush();
         Console.WriteLine(ToolStrings.Get("Finished"));
     }
+
+    /// <summary>
+    /// 是否为随包分发的 .NET 运行时文件，这些文件不参与增量补丁
+    /// </summary>
+    /// <remarks>
+    /// <see cref="AppPublishFileInfo.RelativePath"/> 由 <see cref="Path.GetRelativePath(string, string)"/> 生成，
+    /// 分隔符随运行平台变化，Linux 与 macOS 上是 '/'，只判断 '\\' 会把整个运行时打进补丁包。
+    /// </remarks>
+    static bool IsBundledRuntimePath(string relativePath) =>
+        relativePath.StartsWith("dotnet\\", StringComparison.Ordinal) ||
+        relativePath.StartsWith("dotnet/", StringComparison.Ordinal);
 
     /// <summary>
     /// Hash 384 获取源文件数据
