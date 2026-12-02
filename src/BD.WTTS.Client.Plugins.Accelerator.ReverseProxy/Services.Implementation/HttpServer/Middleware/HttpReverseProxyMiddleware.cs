@@ -587,11 +587,13 @@ Actual value was {actualValue}.
 
     static void SetWattHeaders(HttpContext context, string? token)
     {
-        context.Request.Headers.TryAdd("X-Watt-Origin-Dest-Scheme", context.Request.Scheme);
-        context.Request.Headers.TryAdd("X-Watt-Origin-Dest-Host", context.Request.Host.ToString());
-        context.Request.Headers.TryAdd("X-Watt-Origin-Dest-PathAndQuery", context.Request.GetEncodedPathAndQuery());
+        // 必须覆盖客户端传入的同名头，TryAdd 在头已存在时会保留客户端的值，
+        // 客户端可借此伪造原始目标地址与二级代理令牌
+        context.Request.Headers["X-Watt-Origin-Dest-Scheme"] = context.Request.Scheme;
+        context.Request.Headers["X-Watt-Origin-Dest-Host"] = context.Request.Host.ToString();
+        context.Request.Headers["X-Watt-Origin-Dest-PathAndQuery"] = context.Request.GetEncodedPathAndQuery();
 
-        context.Request.Headers.TryAdd("X-Watt-Token", token ?? string.Empty);
+        context.Request.Headers["X-Watt-Token"] = token ?? string.Empty;
     }
 
     const int UTF8PreambleLength = 3;
