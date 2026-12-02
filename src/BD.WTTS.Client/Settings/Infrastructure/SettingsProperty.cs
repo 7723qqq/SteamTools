@@ -381,7 +381,11 @@ public class SettingsProperty<TKey, TValue,
                     }
                 }
             }
-            this.value.Add(key, value);
+            // 索引器赋值必须覆盖已存在的键，不能抛出 ArgumentException
+            if (!TryAdd(this.value, key, value))
+            {
+                this.value[key] = value;
+            }
         }
     }
 
