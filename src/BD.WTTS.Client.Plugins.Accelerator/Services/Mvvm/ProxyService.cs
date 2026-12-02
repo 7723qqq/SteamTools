@@ -503,7 +503,7 @@ public sealed partial class ProxyService
 
             if (ProxySettings.SupportProxyServicesStatus.Value.Any_Nullable() && ProxyDomains.Items.Any_Nullable())
             {
-                var items = ProxyDomains.Items!.SelectMany(s => s.Items!);
+                var items = FlattenGroupItems(ProxyDomains.Items!);
                 var enableItems = ProxySettings.SupportProxyServicesStatus.Value;
                 RestoreAccelerateEnableAllIds(items, enableItems);
             }
@@ -562,6 +562,12 @@ public sealed partial class ProxyService
             return Enumerable.Empty<string>();
         return nodes.Where(s => s.ThreeStateEnable == true).SelectMany(node => new[] { node.Id.ToString() }.Concat(GetAccelerateEnableAllIds(node.Items)));
     }
+
+    /// <summary>
+    /// 展平分组下的加速项目，<see cref="AccelerateProjectGroupDTO.Items"/> 为 null 时跳过，避免空引用
+    /// </summary>
+    internal static IEnumerable<AccelerateProjectDTO> FlattenGroupItems(IEnumerable<AccelerateProjectGroupDTO> groups)
+        => groups.Where(static x => x.Items != null).SelectMany(static x => x.Items!);
 
     private void RestoreAccelerateEnableAllIds(IEnumerable<AccelerateProjectDTO> nodes, IReadOnlyCollection<string> enableItems)
     {
@@ -808,26 +814,24 @@ public sealed partial class ProxyService
     public async Task AddNewScriptAsync(string filePath)
     {
         var fileInfo = new FileInfo(filePath);
-        if (fileInfo.Exists)
+        if (!fileInfo.Exists)
+        {
+            // $"文件不存在:{filePath}";
+            Toast.Show(ToastIcon.Error, Strings.Script_FileError_.Format(filePath));
+            return;
+        }
+
+        try
         {
             var info = await scriptManager.ReadScriptAsync(filePath);
             //ScriptDTO.TryParse(filename, out ScriptDTO? info);
-            if (info != null)
+            var scriptItem = info == null ? null : ProxyScripts.Items.FirstOrDefault(x => x.Name == info.Name);
+            if (scriptItem != null)
             {
-                var scriptItem = ProxyScripts.Items.FirstOrDefault(x => x.Name == info.Name);
-                if (scriptItem != null)
+                // 必须 await，否则 ContinueWith 返回的 Task 无观察者，前置与内层异常都会被静默吞掉
+                if (await MessageBox.ShowAsync(Strings.Script_ReplaceTips, button: MessageBox.Button.OKCancel) == MessageBox.Result.OK)
                 {
-                    var result = MessageBox.ShowAsync(Strings.Script_ReplaceTips, button: MessageBox.Button.OKCancel).ContinueWith(async (s) =>
-                    {
-                        if (s.Result == MessageBox.Result.OK)
-                        {
-                            await AddNewScriptAsync(fileInfo, info, scriptItem);
-                        }
-                    });
-                }
-                else
-                {
-                    await AddNewScriptAsync(fileInfo, info);
+                    await AddNewScriptAsync(fileInfo, info, scriptItem);
                 }
             }
             else
@@ -835,10 +839,9 @@ public sealed partial class ProxyService
                 await AddNewScriptAsync(fileInfo, info);
             }
         }
-        else
+        catch (Exception ex)
         {
-            // $"文件不存在:{filePath}";
-            Toast.Show(ToastIcon.Error, Strings.Script_FileError_.Format(filePath));
+            ex.LogAndShowT(nameof(ProxyService));
         }
     }
 
@@ -889,40 +892,51 @@ public sealed partial class ProxyService
     public async void DownloadScript(ScriptDTO model)
     {
         model.IsLoading = true;
-        var jspath = await scriptManager.DownloadScriptAsync(model.UpdateLink);
-        if (jspath.IsSuccess)
+        try
         {
-            var build = await scriptManager.AddScriptAsync(jspath.Content!, model, isCompile: model.IsCompile, order: model.Order, deleteFile: true, pid: model.Id);
-            if (build.IsSuccess)
+            var jspath = await scriptManager.DownloadScriptAsync(model.UpdateLink);
+            if (jspath.IsSuccess)
             {
-                if (build.Content != null)
+                var build = await scriptManager.AddScriptAsync(jspath.Content!, model, isCompile: model.IsCompile, order: model.Order, deleteFile: true, pid: model.Id);
+                if (build.IsSuccess)
                 {
-                    model.IsUpdate = false;
-                    model.IsExist = true;
-                    build.Content.IsUpdate = false;
-                    build.Content.IsExist = true;
-                    var basicsItem = Current.ProxyScripts.Items.FirstOrDefault(x => x.Id == model.Id);
-                    if (basicsItem != null)
+                    if (build.Content != null)
                     {
-                        ProxyScripts.Replace(basicsItem, build.Content);
+                        model.IsUpdate = false;
+                        model.IsExist = true;
+                        build.Content.IsUpdate = false;
+                        build.Content.IsExist = true;
+                        var basicsItem = Current.ProxyScripts.Items.FirstOrDefault(x => x.Id == model.Id);
+                        if (basicsItem != null)
+                        {
+                            ProxyScripts.Replace(basicsItem, build.Content);
+                        }
+                        else
+                        {
+                            ProxyScripts.Add(build.Content);
+                        }
+                        Toast.Show(ToastIcon.Success, Strings.Download_ScriptOk);
                     }
-                    else
-                    {
-                        ProxyScripts.Add(build.Content);
-                    }
-                    Toast.Show(ToastIcon.Success, Strings.Download_ScriptOk);
+                }
+                else
+                {
+                    Toast.Show(ToastIcon.Error, build.Message);
                 }
             }
             else
             {
-                Toast.Show(ToastIcon.Error, build.Message);
+                Toast.Show(ToastIcon.Error, jspath.GetMessageByFormat(Strings.Download_ScriptError_));
             }
         }
-        else
+        catch (Exception ex)
         {
-            Toast.Show(ToastIcon.Error, jspath.GetMessageByFormat(Strings.Download_ScriptError_));
+            // async void 未捕获的异常会导致进程崩溃，且 IsLoading 无法复位使界面一直处于加载中
+            ex.LogAndShowT(nameof(ProxyService));
         }
-        model.IsLoading = false;
+        finally
+        {
+            model.IsLoading = false;
+        }
     }
 
     /// <summary>
@@ -930,21 +944,38 @@ public sealed partial class ProxyService
     /// </summary>
     public async void CheckScriptUpdate()
     {
-        var items = ProxyScripts.Items.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToList();
-        var client = IMicroServiceClient.Instance.Script;
-        var response = await client.GetInfoByIds(Strings.Script_UpdateError, items);
-        if (response.Code == ApiRspCode.OK && response.Content != null)
+        try
         {
-            foreach (var item in ProxyScripts.Items)
+            var items = ProxyScripts.Items.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToList();
+            var client = IMicroServiceClient.Instance.Script;
+            var response = await client.GetInfoByIds(Strings.Script_UpdateError, items);
+            if (response.Code == ApiRspCode.OK && response.Content != null)
             {
-                var newItem = response.Content.FirstOrDefault(x => x.Id == item.Id);
-                if (newItem != null && item.Version != newItem.Version)
-                {
-                    item.NewVersion = newItem.Version;
-                    item.UpdateLink = newItem.UpdateLink;
-                    item.IsUpdate = true;
-                    ProxyScripts.Replace(item, item);
-                }
+                ApplyScriptUpdates(ProxyScripts, response.Content);
+            }
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(ProxyService), ex, "Check script update fail.");
+        }
+    }
+
+    /// <summary>
+    /// 应用脚本更新信息，提取为独立方法以便单元测试
+    /// </summary>
+    internal static void ApplyScriptUpdates(SourceList<ScriptDTO> scripts, IEnumerable<ScriptInfoDTO> newItems)
+    {
+        // SourceList<T>.Items 返回快照，遍历期间调用 Replace 不会使枚举失效
+        foreach (var item in scripts.Items)
+        {
+            var newItem = newItems.FirstOrDefault(x => x.Id == item.Id);
+            if (newItem != null && item.Version != newItem.Version)
+            {
+                item.NewVersion = newItem.Version;
+                item.UpdateLink = newItem.UpdateLink;
+                item.IsUpdate = true;
+                scripts.Replace(item, item);
             }
         }
     }
@@ -953,29 +984,37 @@ public sealed partial class ProxyService
 
     public async void FixNetwork()
     {
-        await OnExitRestoreHosts();
+        try
+        {
+            await OnExitRestoreHosts();
 
 #if WINDOWS
-        {
-            await platformService.SetAsSystemProxyAsync(false);
-            await platformService.SetAsSystemPACProxyAsync(false);
-            await reverseProxyService.StopProxyAsync();
-            try
             {
-                Process.Start(new ProcessStartInfo
+                await platformService.SetAsSystemProxyAsync(false);
+                await platformService.SetAsSystemPACProxyAsync(false);
+                await reverseProxyService.StopProxyAsync();
+                try
                 {
-                    FileName = "cmd.exe",
-                    UseShellExecute = false,
-                    Arguments = "netsh winsock reset",
-                });
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        UseShellExecute = false,
+                        Arguments = "netsh winsock reset",
+                    });
+                }
+                catch
+                {
+                }
             }
-            catch
-            {
-            }
-        }
 #endif
 
-        Toast.Show(ToastIcon.Success, Strings.FixNetworkComplete);
+            Toast.Show(ToastIcon.Success, Strings.FixNetworkComplete);
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            ex.LogAndShowT(nameof(ProxyService));
+        }
     }
 
     public async Task<bool> RefreshIpv6Support()
@@ -1004,7 +1043,15 @@ public sealed partial class ProxyService
     {
         if (disposing)
         {
-            await ExitAsync().ConfigureAwait(false);
+            try
+            {
+                await ExitAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // async void 未捕获的异常会导致进程崩溃
+                Log.Error(nameof(ProxyService), ex, "Dispose fail.");
+            }
         }
     }
 
