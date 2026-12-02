@@ -26,7 +26,12 @@ sealed partial class LinuxPlatformServiceImpl : IPlatformService
                 InputType = TextBoxWindowViewModel.TextBoxInputType.Password,
             };
             var pwd = await TextBoxWindowViewModel.ShowDialogAsync(vm);
-            if (string.IsNullOrEmpty(pwd) || VerifySystemUserPassword(pwd))
+            // 用户取消(返回 null)或未输入密码(返回空串)时不写入缓存，保持 null 让下次仍会弹窗
+            if (string.IsNullOrEmpty(pwd))
+            {
+                return SystemUserPassword;
+            }
+            if (VerifySystemUserPassword(pwd))
             {
                 return SystemUserPassword = pwd;
             }

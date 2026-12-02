@@ -21,12 +21,34 @@ partial interface IPlatformService
     async ValueTask<string?> GetSystemUserPasswordAsync(sbyte retry = GetSystemUserPasswordRetry)
     {
         if (SystemUserPassword == null)
-            SystemUserPassword = await GetSystemUserPasswordIgnoreCacheAsync(retry) ?? "";
+        {
+            try
+            {
+                // 用户取消或密码校验失败时返回 null，不写入缓存，下次仍会弹窗
+                SystemUserPassword = await GetSystemUserPasswordIgnoreCacheAsync(retry);
+            }
+            catch (Exception ex)
+            {
+                // 对话框链路(ShowDialogAsync / vm.Show)无异常保护，在此兜底避免进程崩溃
+                Log.Error(TAG, ex, "GetSystemUserPasswordAsync fail.");
+            }
+        }
         return SystemUserPassword;
     }
 
     /// <inheritdoc cref="GetSystemUserPasswordAsync(sbyte)"/>
-    async void GetSystemUserPassword(sbyte retry = GetSystemUserPasswordRetry) => await GetSystemUserPasswordAsync(retry);
+    async void GetSystemUserPassword(sbyte retry = GetSystemUserPasswordRetry)
+    {
+        try
+        {
+            await GetSystemUserPasswordAsync(retry);
+        }
+        catch (Exception ex)
+        {
+            // async void 的异常会成为未处理异常并终止进程，必须在此捕获
+            Log.Error(TAG, ex, "GetSystemUserPassword fail.");
+        }
+    }
 
     /// <summary>
     /// 获取系统用户密码（不进行缓存）

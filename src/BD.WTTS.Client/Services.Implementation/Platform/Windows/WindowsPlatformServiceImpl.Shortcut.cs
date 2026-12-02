@@ -33,15 +33,26 @@ partial class WindowsPlatformServiceImpl
         {
             // pathLink 存在 emoji 字符时无法创建快捷方式，需要先创建临时文件再移动
             var dirPath = Path.GetDirectoryName(pathLink);
-            if (dirPath != null)
+            if (dirPath == null)
             {
-                var fileName = $"{Path.GetTempFileName()}.lnk";
-                var pathLink2 = Path.Combine(dirPath, fileName);
+                throw;
+            }
+            // GetTempFileName 返回绝对路径，Path.Combine 的结果即临时目录中的 .lnk
+            var tempFilePath = Path.GetTempFileName();
+            var pathLink2 = Path.Combine(dirPath, $"{tempFilePath}.lnk");
+            try
+            {
                 CreateShortcutCore(pathLink2, targetPath, arguments, description, hotkey, iconLocation, workingDirectory);
                 System.IO.File.Move(pathLink2, pathLink, true);
+                // 回退路径已成功创建快捷方式，不能再抛出原始异常，否则调用方会对已创建的快捷方式报错
+                return;
             }
-
-            throw;
+            finally
+            {
+                // 清理 GetTempFileName 产生的 0 字节文件，以及创建/移动失败时残留的临时 .lnk
+                IOPath.FileTryDelete(tempFilePath);
+                IOPath.FileTryDelete(pathLink2);
+            }
         }
     }
 

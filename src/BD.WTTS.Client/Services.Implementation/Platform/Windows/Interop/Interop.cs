@@ -45,7 +45,7 @@ static partial class Interop
 
         /// <summary>
         /// <c>SystemParametersInfo</c> 的 Unicode 版本
-        /// <para>PInvoke.User32 中仅导入了 ANSI 版本(A)，读取字符串需要按 ANSI 解码且缓冲区长度单位为字节</para>
+        /// <para>显式指定入口点与 UTF-16 缓冲区，不依赖第三方封装的 CharSet 解析结果；调用方必须为 pvParam 提供缓冲区</para>
         /// </summary>
         [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
