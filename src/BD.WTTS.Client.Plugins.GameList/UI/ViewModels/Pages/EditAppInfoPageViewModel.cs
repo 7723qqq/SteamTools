@@ -377,27 +377,51 @@ public sealed partial class EditAppInfoPageViewModel : WindowViewModel
 
     public async void OpenSteamGridDBImageUrl(SteamGridItem item)
     {
-        await Browser2.OpenAsync(item.Url);
+        try
+        {
+            await Browser2.OpenAsync(item.Url);
+        }
+        catch (Exception ex)
+        {
+            // URL scheme 没有关联处理程序时 Browser2.OpenAsync 会抛 Win32Exception，异常不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(EditAppInfoPageViewModel));
+        }
     }
 
     public async void OpenSteamGridDBAppUrl(SteamGridItem item)
     {
-        var url = item.GridType switch
+        try
         {
-            SteamGridItemType.Grid => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
-            SteamGridItemType.Header => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
-            SteamGridItemType.Hero => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Hero, item.Id),
-            SteamGridItemType.Icon => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Icon, item.Id),
-            SteamGridItemType.Logo => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Logo, item.Id),
-            _ => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
-        };
+            var url = item.GridType switch
+            {
+                SteamGridItemType.Grid => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
+                SteamGridItemType.Header => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
+                SteamGridItemType.Hero => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Hero, item.Id),
+                SteamGridItemType.Icon => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Icon, item.Id),
+                SteamGridItemType.Logo => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Logo, item.Id),
+                _ => string.Format(SteamGridDBApiUrls.SteamGridDBUrl_Grid, item.Id),
+            };
 
-        await Browser2.OpenAsync(url);
+            await Browser2.OpenAsync(url);
+        }
+        catch (Exception ex)
+        {
+            // 同上
+            ex.LogAndShowT(nameof(EditAppInfoPageViewModel));
+        }
     }
 
     public async void OpenSteamGridDBAuthorUrl(SteamGridItem item)
     {
-        await Browser2.OpenAsync(string.Format(SteamGridDBApiUrls.SteamGridDB_Author_URL, item.Author.Steam64));
+        try
+        {
+            await Browser2.OpenAsync(string.Format(SteamGridDBApiUrls.SteamGridDB_Author_URL, item.Author.Steam64));
+        }
+        catch (Exception ex)
+        {
+            // item.Author 为空或打开浏览器失败都不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(EditAppInfoPageViewModel));
+        }
     }
 
     public void OpenFolder(object? parm)
