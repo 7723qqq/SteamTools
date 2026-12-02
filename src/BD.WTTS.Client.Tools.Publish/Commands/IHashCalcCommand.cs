@@ -18,16 +18,12 @@ interface IHashCalcCommand : ICommand
     static string GetSHA256(string rootPath, string fileName)
     {
         var filePath = Path.Combine(rootPath, fileName);
-        if (File.Exists(filePath))
-        {
-            using var fs = IOPath.OpenRead(filePath);
-            if (fs != null)
-            {
-                var value = Hashs.String.SHA256(fs);
-                return value;
-            }
-        }
-        return string.Empty;
+        if (!File.Exists(filePath))
+            throw new FileNotFoundException($"The published package was not found, so the checksum cannot be calculated: {filePath}", filePath);
+        using var fs = IOPath.OpenRead(filePath);
+        if (fs == null)
+            throw new IOException($"The published package cannot be opened: {filePath}");
+        return Hashs.String.SHA256(fs);
     }
 
     internal static void Handler(bool debug)
@@ -36,6 +32,7 @@ interface IHashCalcCommand : ICommand
         var configuration = IDotNetPublishCommand.PublishCommandArg.GetConfiguration(debug);
         var rootPath = Path.Combine(projRootPath, "bin", configuration, "Publish");
 
+        // 找不到发布包时必须中断，校验表里留下空的哈希值会被直接发布出去
         var hash_winx64_7z = GetSHA256(rootPath,
             $"Steam++_v{AssemblyInfo.InformationalVersion}_win_x64.7z");
         var hash_winx64_exe = GetSHA256(rootPath,

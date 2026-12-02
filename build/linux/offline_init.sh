@@ -103,7 +103,7 @@ Install_jq() {
             echo "请手动安装 jq 工具。"
             exit 1
         fi
-        echo "请手动安装 jq 工具。"
+        echo "jq 工具已安装。"
     fi
 }
 Install_zenity() {
@@ -146,9 +146,8 @@ Show_Run() {
 
     if [ $response -eq 0 ]; then
         echo "程序已启动。"
-        exit 0 &
         # 用户点击了 "运行" 按钮，启动程序
-        /bin/sh -c "$base_path/$exec_name.sh"
+        "$base_path/$exec_name.sh"
     else
         # 用户点击了 "关闭" 按钮，退出脚本
         exit 0

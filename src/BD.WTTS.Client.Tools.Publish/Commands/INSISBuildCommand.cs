@@ -35,25 +35,10 @@ interface INSISBuildCommand : ICommand
         {
             // 从发布文件夹中根据文件夹名称倒序查找最新的时间戳
             var sPath = Path.Combine(projRootPath, "bin", PublishCommandArg.GetConfiguration(debug), "Publish");
-            var query = from p in Directory.EnumerateDirectories(sPath)
-                        let s = Path.GetFileName(p).Split('_')
-                        where s.Length > 2
-                        let t = s.LastOrDefault()
-                        let d = s[^2]
-                        where !string.IsNullOrWhiteSpace(t) && !string.IsNullOrWhiteSpace(d)
-                        let tN = ulong.TryParse(t, out var tUL) ? tUL : (ulong?)null
-                        let dN = ulong.TryParse(d, out var dUL) ? dUL : (ulong?)null
-                        where tN.HasValue && dN.HasValue
-                        select new
-                        {
-                            tN,
-                            dN,
-                            p,
-                            t,
-                        };
-            var latest = query.OrderByDescending(x => x.tN).ThenByDescending(x => x.dN).FirstOrDefault();
-            ArgumentNullException.ThrowIfNull(latest);
-            timestamp = $"{latest.dN}_{latest.t}";
+            var latest = PublishTimestampResolver.GetLatest(Directory.EnumerateDirectories(sPath).Select(Path.GetFileName));
+            if (latest == null)
+                throw new DirectoryNotFoundException($"No published directory with a release timestamp was found in {sPath}.");
+            timestamp = latest;
         }
 
         releaseTimestamp = timestamp;
@@ -115,13 +100,14 @@ interface INSISBuildCommand : ICommand
                              ;
                     File.WriteAllText(nsiFilePath, nsiFileContent2);
 
-                    var process = Process.Start(new ProcessStartInfo()
+                    var process = new ProcessStartInfo()
                     {
                         FileName = nsisExeFilePath,
                         Arguments = $" /DINSTALL_WITH_NO_NSIS7Z=1 \"{nsiFilePath}\"",
                         UseShellExecute = false,
-                    });
-                    process!.WaitForExit();
+                    };
+                    // makensis 返回非 0 退出码时必须中断，否则会继续对一个不存在的安装包做数字签名
+                    ProcessHelper.StartAndWaitForExit(process);
 
                     if (!debug) // 调试模式不进行数字签名
                     {

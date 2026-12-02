@@ -1,7 +1,8 @@
 ﻿; Watt Toolkit 安装包脚本（自包含，不依赖外部 NSIS-Build 项目）
 ; 构建示例：
 ;   makensis /DPUBLISH_DIR="...\Publish\[Release] Steam++_v3.3.0_win_x64_xxx" ^
-;            /DOUTFILE="...\Steam++_v3.3.0_win_x64_setup.exe" packaging/nsis/SteamPP_setup.nsi
+;            /DOUTFILE="...\Steam++_v3.3.0_win_x64_setup.exe" /DAPP_VERSION=3.3.0 ^
+;            packaging/nsis/SteamPP_setup.nsi
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -13,7 +14,10 @@ SetCompressor /SOLID lzma
 !define APP_NAME "Watt Toolkit"
 !define APP_EXE "Steam++.exe"
 !define APP_PUBLISHER "BeyondDimension"
-!define APP_VERSION "3.3.0"
+; 卸载项里显示的版本号，默认值仅用于本地验证，发布时用 /DAPP_VERSION=<版本> 覆盖
+!ifndef APP_VERSION
+  !define APP_VERSION "3.3.0"
+!endif
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WattToolkit"
 !define INSTALL_DIR "$PROGRAMFILES64\Watt Toolkit"
 Var InstallDirValid
