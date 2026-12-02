@@ -44,52 +44,68 @@ public partial class GameAccountPage : PageBase<GameAccountPageViewModel>
 
     private async void TabView_SelectedItemChanged(object sender, SelectionChangedEventArgs args)
     {
-        foreach (var item in args.AddedItems)
+        try
         {
-            if (item is PlatformAccount platform && !File.Exists(platform.ExePath))
+            foreach (var item in args.AddedItems)
             {
-                var model = new PlatformSettingsPageViewModel(platform);
-
-                TracepointHelper.TrackEvent("GameAccountPlatformLoad", new Dictionary<string, string> {
-                    { "Name", platform.Platform.ToString() },
-                });
-
-                if (!await IWindowManager.Instance.ShowTaskDialogAsync(model, AppResources.Title_SetUp_.Format(platform.FullName),
-                    subHeader: AppResources.SubHeader_FirstNeedToSetPlatformPath_.Format(platform.FullName),
-                    pageContent: new PlatformSettingsPage(),
-                    isCancelButton: true,
-                    cancelCloseAction: () =>
-                    {
-                        var cancel = !File.Exists(platform.PlatformSetting?.PlatformPath);
-                        if (cancel)
-                        {
-                            Toast.Show(ToastIcon.Error, AppResources.Error_IncorrectPlatformPathSelection_.Format(platform.FullName));
-                        }
-                        return cancel;
-                    }))
+                if (item is PlatformAccount platform && !File.Exists(platform.ExePath))
                 {
-                    if (!File.Exists(platform.PlatformSetting?.PlatformPath))
+                    var model = new PlatformSettingsPageViewModel(platform);
+
+                    TracepointHelper.TrackEvent("GameAccountPlatformLoad", new Dictionary<string, string> {
+                        { "Name", platform.Platform.ToString() },
+                    });
+
+                    if (!await IWindowManager.Instance.ShowTaskDialogAsync(model, AppResources.Title_SetUp_.Format(platform.FullName),
+                        subHeader: AppResources.SubHeader_FirstNeedToSetPlatformPath_.Format(platform.FullName),
+                        pageContent: new PlatformSettingsPage(),
+                        isCancelButton: true,
+                        cancelCloseAction: () =>
+                        {
+                            var cancel = !File.Exists(platform.PlatformSetting?.PlatformPath);
+                            if (cancel)
+                            {
+                                Toast.Show(ToastIcon.Error, AppResources.Error_IncorrectPlatformPathSelection_.Format(platform.FullName));
+                            }
+                            return cancel;
+                        }))
                     {
-                        Toast.Show(ToastIcon.Error, AppResources.Error_PathFailedUnableSwitchAccount_.Format(platform.FullName));
+                        if (!File.Exists(platform.PlatformSetting?.PlatformPath))
+                        {
+                            Toast.Show(ToastIcon.Error, AppResources.Error_PathFailedUnableSwitchAccount_.Format(platform.FullName));
+                        }
                     }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            // 事件处理器是 async void，平台路径设置对话框失败时异常会直接终止进程
+            ex.LogAndShowT(nameof(GameAccountPage));
         }
     }
 
     private async void TabView_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
-        if (args.Item is PlatformAccount platform)
+        try
         {
-            if (platform.FullName == "Steam")
+            if (args.Item is PlatformAccount platform)
             {
-                Toast.Show(ToastIcon.Warning, AppResources.Warning_PlatformDeletionNotAllowed_.Format(platform.FullName));
-                return;
-            }
-            var isOK = await MessageBox.ShowAsync(AppResources.Message_AreYouSureYouWantToDeleteTheAccount.Format(platform.FullName), button: MessageBox.Button.OKCancel);
+                if (platform.FullName == "Steam")
+                {
+                    Toast.Show(ToastIcon.Warning, AppResources.Warning_PlatformDeletionNotAllowed_.Format(platform.FullName));
+                    return;
+                }
+                var isOK = await MessageBox.ShowAsync(AppResources.Message_AreYouSureYouWantToDeleteTheAccount.Format(platform.FullName), button: MessageBox.Button.OKCancel);
 
-            if (isOK == MessageBox.Result.OK)
-                ViewModel?.RemovePlatform(platform);
+                if (isOK == MessageBox.Result.OK)
+                    ViewModel?.RemovePlatform(platform);
+            }
+        }
+        catch (Exception ex)
+        {
+            // 同上
+            ex.LogAndShowT(nameof(GameAccountPage));
         }
     }
 }

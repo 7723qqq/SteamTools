@@ -17,9 +17,14 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
     async ValueTask<bool> BasicCopyInAccount(string accId, PlatformAccount platform)
     {
         var allIds = JTokenHelper.ReadDict(platform.IdsJsonPath);
-        var accName = allIds[accId];
+        // 账号 Id 已不在 ids.json 中（或账号名不是安全的目录名）时不能复制，否则会写入缓存目录之外
+        if (!allIds.TryGetValue(accId, out var accName) ||
+            !AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, accName, out var localCachePath))
+        {
+            Toast.Show(ToastIcon.Error, "No data in platform: " + platform.FullName);
+            return false;
+        }
 
-        var localCachePath = Path.Combine(platform.PlatformLoginCache, accName);
         _ = Directory.CreateDirectory(localCachePath);
 
         if (platform.LoginFiles == null)
@@ -170,9 +175,10 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
     async ValueTask<bool> ClearCurrentLoginUserCore(PlatformAccount platform)
     {
-        // Foreach file/folder/reg in Platform.PathListToClear
+        // Foreach file/folder/reg in Platform.ClearPaths
 
-        foreach (var accFile in platform.ClearPaths!)
+        // 平台没有声明需要清除的登录文件时不能解引用，否则切换账号会在结束进程后抛空引用
+        foreach (var accFile in platform.ClearPaths ?? Enumerable.Empty<string>())
         {
             if (!await DeleteFileOrFolder(accFile, platform))
                 return false;
@@ -447,14 +453,19 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         if (string.IsNullOrEmpty(platform.UniqueIdPath))
             return false;
 
+        // 账号名会被用作缓存目录名，并在删除账号时被递归删除，必须是单个安全的目录名
+        if (!AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, name, out var localCachePath))
+        {
+            Toast.Show(ToastIcon.Error, $"Invalid account name: {name}");
+            return false;
+        }
+
         if (platform.IsExitBeforeInteract)
         {
             var killResult = await KillPlatformProcess(platform);
             if (!killResult)
                 return false;
         }
-
-        var localCachePath = Path.Combine(platform.PlatformLoginCache, name);
 
         //Directory.Delete(localCachePath, true);
 
@@ -783,17 +794,19 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
                 //    _ = allIds.Remove(accId);
                 //}
                 //else
-                _ = allIds.Remove(allIds.Single(x => x.Key == account.AccountId).Key);
-                File.WriteAllText(platform.IdsJsonPath, SJsonSerializer.Serialize(allIds, GameAccountJsonContext.Default.AccountDictionary));
+                // 账号已不在 ids.json 中时只清理缓存目录，不能因找不到键而抛异常中断删除
+                if (allIds.Remove(account.AccountId))
+                    File.WriteAllText(platform.IdsJsonPath, SJsonSerializer.Serialize(allIds, GameAccountJsonContext.Default.AccountDictionary));
             }
 
             // Remove cached files
-            if (!string.IsNullOrEmpty(account.AccountName))
+            // 账号名不是安全的目录名时不能拼接路径，否则会递归删除缓存目录之外的用户目录
+            if (AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, account.AccountName, out var cachePath))
             {
-                PathHelper.RecursiveDelete(Path.Combine(platform.PlatformLoginCache, account.AccountName), false);
+                PathHelper.RecursiveDelete(cachePath, false);
 
                 // Remove image
-                IPlatformService.Instance.FileTryDelete(Path.Combine(platform.PlatformLoginCache, account.AccountName, "avatar.png"));
+                IPlatformService.Instance.FileTryDelete(Path.Combine(cachePath, "avatar.png"));
             }
 
             platform.Accounts?.Remove(account);

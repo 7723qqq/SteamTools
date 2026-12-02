@@ -41,6 +41,17 @@ public sealed partial class HideAppsPageViewModel : ViewModelBase
             HideGameList.Remove(keyValue);
         }
 
-        Task2.InBackground(SteamConnectService.Current.RefreshGamesListAsync);
+        // Task2.InBackground 是 async void，直接传异步方法会丢弃返回的任务，刷新失败将无人观察
+        Task2.InBackground(async () =>
+        {
+            try
+            {
+                await SteamConnectService.Current.RefreshGamesListAsync();
+            }
+            catch (Exception ex)
+            {
+                ex.LogAndShowT(nameof(HideAppsPageViewModel));
+            }
+        });
     }
 }

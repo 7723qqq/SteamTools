@@ -112,7 +112,18 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
     {
         if (IsFirstActivation && !SteamConnectService.Current.SteamApps.Items.Any())
         {
-            Task2.InBackground(SteamConnectService.Current.RefreshGamesListAsync);
+            // Task2.InBackground 是 async void，直接传异步方法会丢弃返回的任务，刷新失败将无人观察
+            Task2.InBackground(async () =>
+            {
+                try
+                {
+                    await SteamConnectService.Current.RefreshGamesListAsync();
+                }
+                catch (Exception ex)
+                {
+                    ex.LogAndShowT(nameof(GameListPageViewModel));
+                }
+            });
         }
         base.Activation();
     }
@@ -209,17 +220,25 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
     public static async void EditAppInfoClick(SteamApp app)
     {
         if (app == null) return;
-        var vm = new EditAppInfoPageViewModel(app);
+        EditAppInfoPageViewModel? vm = null;
         try
         {
+            // 构造函数会读取原始编辑值、生成启动项路径并创建命令，同样可能抛异常：
+            // 必须放在 try 内，否则 finally 不会执行，异常也会从 async void 冒泡终止进程
+            vm = new EditAppInfoPageViewModel(app);
             if (await IWindowManager.Instance.ShowTaskDialogAsync(vm, Strings.GameList_EditAppInfo,
                 pageContent: new EditAppInfoPage(), okButtonText: Strings.L10nGames_SaveLocalEdit,
                 isCancelButton: true, cancelCloseAction: () => vm.IsChangingImage, disableScroll: true))
                 await vm.SaveEditAppInfoAsync();
         }
+        catch (Exception ex)
+        {
+            // 对话框与保存流程都可能失败，异常不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(GameListPageViewModel));
+        }
         finally
         {
-            vm.DisposeEditor();
+            vm?.DisposeEditor();
         }
     }
 
@@ -242,22 +261,30 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
             Toast.Show(ToastIcon.Warning, Strings.SteamNotRuning);
             return;
         }
-        switch (app.Type)
+        try
         {
-            case SteamAppType.Application:
-            case SteamAppType.Game:
-                var result = await MessageBox.ShowAsync(Strings.Achievement_RiskWarning, button: MessageBox.Button.OKCancel,
-                    rememberChooseKey: MessageBox.DontPromptType.UnLockAchievement);
-                if (result.IsOK())
-                {
-                    Toast.Show(ToastIcon.Info, Strings.GameList_RuningWait);
-                    NavAppToSteamView(app);
-                    using var process = app.StartSteamAppProcess(SteamAppRunType.UnlockAchievement);
-                }
-                break;
-            default:
-                Toast.Show(ToastIcon.Warning, Strings.GameList_Unsupport);
-                break;
+            switch (app.Type)
+            {
+                case SteamAppType.Application:
+                case SteamAppType.Game:
+                    var result = await MessageBox.ShowAsync(Strings.Achievement_RiskWarning, button: MessageBox.Button.OKCancel,
+                        rememberChooseKey: MessageBox.DontPromptType.UnLockAchievement);
+                    if (result.IsOK())
+                    {
+                        Toast.Show(ToastIcon.Info, Strings.GameList_RuningWait);
+                        NavAppToSteamView(app);
+                        using var process = app.StartSteamAppProcess(SteamAppRunType.UnlockAchievement);
+                    }
+                    break;
+                default:
+                    Toast.Show(ToastIcon.Warning, Strings.GameList_Unsupport);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            // 启动解锁进程失败时不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(GameListPageViewModel));
         }
     }
 

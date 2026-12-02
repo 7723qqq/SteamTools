@@ -108,12 +108,26 @@ public sealed partial class SteamFamilyShareManagePageViewModel : WindowViewMode
 
     public async void OpenUserProfileUrl(AuthorizedDevice user)
     {
-        await Browser2.OpenAsync(user.ProfileUrl);
+        try
+        {
+            await Browser2.OpenAsync(user.ProfileUrl);
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(SteamFamilyShareManagePageViewModel));
+        }
     }
 
     public async void About_Click()
     {
-        await MessageBox.ShowAsync(Strings.AccountChange_ShareManageAboutTips, button: MessageBox.Button.OK);
+        try
+        {
+            await MessageBox.ShowAsync(Strings.AccountChange_ShareManageAboutTips, button: MessageBox.Button.OK);
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(SteamFamilyShareManagePageViewModel));
+        }
     }
 
     //public void SetFirstButton(AuthorizedDevice item)
@@ -131,10 +145,17 @@ public sealed partial class SteamFamilyShareManagePageViewModel : WindowViewMode
 
     public async void RemoveButton(AuthorizedDevice item)
     {
-        var result = await MessageBox.ShowAsync(Strings.Steam_Share_RemoveShare, button: MessageBox.Button.OKCancel);
-        if (result.IsOK())
+        try
         {
-            AuthorizedList.Remove(item);
+            var result = await MessageBox.ShowAsync(Strings.Steam_Share_RemoveShare, button: MessageBox.Button.OKCancel);
+            if (result.IsOK())
+            {
+                AuthorizedList.Remove(item);
+            }
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(SteamFamilyShareManagePageViewModel));
         }
     }
 
@@ -167,25 +188,40 @@ public sealed partial class SteamFamilyShareManagePageViewModel : WindowViewMode
     {
         if (AuthorizedList != null)
         {
-            for (var i = 0; i < AuthorizedList.Count; i++)
+            try
             {
-                AuthorizedList[i].Index = i;
+                for (var i = 0; i < AuthorizedList.Count; i++)
+                {
+                    AuthorizedList[i].Index = i;
+                }
+
+                // 写入 config.vdf 失败（Steam 正在运行、文件被占用或路径无效）时不能继续，
+                // 否则禁用记录会被写进设置而 Steam 仍然认可这些共享设备，界面与实际状态不一致
+                if (!steamService.UpdateAuthorizedDeviceList(AuthorizedList.Where(x => !x.Disable)))
+                {
+                    Toast.Show(ToastIcon.Error, "Failed to save the authorized device list.");
+                    return;
+                }
+
+                GameAccountSettings.DisableAuthorizedDevice.Value = AuthorizedList!.Where(x => x.Disable).Select(x => new DisableAuthorizedDevice
+                {
+                    Description = x.Description,
+                    SteamId3_Int = x.SteamId3_Int,
+                    Timeused = x.Timeused,
+                    Tokenid = x.Tokenid,
+                }).ToArray();
+
+                var result = await MessageBox.ShowAsync(Strings.AccountChange_RestartSteam, button: MessageBox.Button.OKCancel);
+                if (result.IsOK())
+                {
+                    await steamService.TryKillSteamProcess();
+                    steamService.StartSteamWithParameter();
+                }
             }
-            steamService.UpdateAuthorizedDeviceList(AuthorizedList.Where(x => !x.Disable));
-
-            GameAccountSettings.DisableAuthorizedDevice.Value = AuthorizedList!.Where(x => x.Disable).Select(x => new DisableAuthorizedDevice
+            catch (Exception ex)
             {
-                Description = x.Description,
-                SteamId3_Int = x.SteamId3_Int,
-                Timeused = x.Timeused,
-                Tokenid = x.Tokenid,
-            }).ToArray();
-
-            var result = await MessageBox.ShowAsync(Strings.AccountChange_RestartSteam, button: MessageBox.Button.OKCancel);
-            if (result.IsOK())
-            {
-                await steamService.TryKillSteamProcess();
-                steamService.StartSteamWithParameter();
+                // 写配置、结束并重启 Steam 都可能失败，异常不能让 async void 冒泡终止进程
+                ex.LogAndShowT(nameof(SteamFamilyShareManagePageViewModel));
             }
         }
     }

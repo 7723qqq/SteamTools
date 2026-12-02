@@ -62,8 +62,9 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
 
                     Toast.Show(ToastIcon.Success, string.Format(Strings.Download_Success_FileNameTip, remoteFile.Name));
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to download the cloud archive file.");
                     Toast.Show(ToastIcon.Error, string.Format(Strings.Download_Failed_FileNameTip, remoteFile.Name));
                 }
             }
@@ -104,15 +105,28 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
         if (!IsLoading)
         {
             IsLoading = true;
-            var results = ISteamworksLocalApiService.Instance.GetCloudArchiveFiles();
-            _CloudArchivewSourceList.Clear();
-            if (results.Any_Nullable())
-                _CloudArchivewSourceList.AddRange(results);
-            IsLoading = false;
+            try
+            {
+                var results = ISteamworksLocalApiService.Instance.GetCloudArchiveFiles();
+                _CloudArchivewSourceList.Clear();
+                if (results.Any_Nullable())
+                    _CloudArchivewSourceList.AddRange(results);
+
+                ISteamworksLocalApiService.Instance.GetCloudArchiveQuota(out var totalBytes, out var availBytes);
+                TotalQutoa = (int)(totalBytes / 1024 / 1024);
+                UsedQutoa = (int)(_CloudArchivewSourceList.Items.Sum(x => x.Size) / 1024 / 1024);
+            }
+            catch (Exception ex)
+            {
+                // 本方法也会在构造函数中调用，读取失败既不能卡住加载状态，也不能让异常冒泡中断窗口创建
+                Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to read the cloud archive files.");
+                Toast.Show(ToastIcon.Error, ex.Message);
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
-        ISteamworksLocalApiService.Instance.GetCloudArchiveQuota(out var totalBytes, out var availBytes);
-        TotalQutoa = (int)(totalBytes / 1024 / 1024);
-        UsedQutoa = (int)(_CloudArchivewSourceList.Items.Sum(x => x.Size) / 1024 / 1024);
     }
 
     public async void ClearAllFiles()

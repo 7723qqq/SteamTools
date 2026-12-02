@@ -39,11 +39,12 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
     [Reactive]
     public partial ObservableCollection<SteamApp> IdleGameList { get; set; } = new();
 
-    public void DeleteAllButton_Click()
+    public async void DeleteAllButton_Click()
     {
-        var result = MessageBox.ShowAsync(Strings.GameList_DeleteAll, button: MessageBox.Button.OKCancel).ContinueWith((s) =>
+        try
         {
-            if (s.Result.IsOK())
+            var result = await MessageBox.ShowAsync(Strings.GameList_DeleteAll, button: MessageBox.Button.OKCancel);
+            if (result.IsOK())
             {
                 if (GameLibrarySettings.AFKAppList.Value != null)
                 {
@@ -68,14 +69,20 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
                     });
                 }
             }
-        });
+        }
+        catch (Exception ex)
+        {
+            // 对话框或结束进程失败时不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(IdleAppsPageViewModel));
+        }
     }
 
-    public void DeleteButton_Click(SteamApp app)
+    public async void DeleteButton_Click(SteamApp app)
     {
-        var result = MessageBox.ShowAsync(Strings.GameList_DeleteItem, button: MessageBox.Button.OKCancel).ContinueWith((s) =>
+        try
         {
-            if (s.Result.IsOK())
+            var result = await MessageBox.ShowAsync(Strings.GameList_DeleteItem, button: MessageBox.Button.OKCancel);
+            if (result.IsOK())
             {
                 if (GameLibrarySettings.AFKAppList.Value != null)
                 {
@@ -95,7 +102,12 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
                     }
                 }
             }
-        });
+        }
+        catch (Exception ex)
+        {
+            // 对话框或结束进程失败时不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(IdleAppsPageViewModel));
+        }
     }
 
     public void ChangeRunTxt(bool title = false)
@@ -111,84 +123,105 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
 
     public async void RunOrStopAllButton_Click()
     {
-        if (!SteamTool.IsRunningSteamProcess)
-        {
-            await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
-            return;
-        }
-        if (RunLoaingState)
-        {
-            Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
-            return;
-        }
-
-        RunLoaingState = true;
+        // 整个方法体都在 try 内：Steam 未运行时的提示框同样可能失败，
+        // async void 的异常抛回 UI 线程后只会记录并终止进程
         try
         {
-            var start = !RunState;
-            for (var index = 0; index < IdleGameList.Count; index++)
+            if (!SteamTool.IsRunningSteamProcess)
             {
-                var app = IdleGameList[index];
-                if (start)
-                    IdleGameList[index] = SteamConnectService.Current.StartIdleApp(app);
-                else
-                {
-                    SteamConnectService.Current.StopIdleApp(app.AppId);
-                    app.Process = null;
-                }
+                await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
+                return;
             }
-            Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+            if (RunLoaingState)
+            {
+                Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
+                return;
+            }
+
+            RunLoaingState = true;
+            try
+            {
+                var start = !RunState;
+                for (var index = 0; index < IdleGameList.Count; index++)
+                {
+                    var app = IdleGameList[index];
+                    if (start)
+                        IdleGameList[index] = SteamConnectService.Current.StartIdleApp(app);
+                    else
+                    {
+                        SteamConnectService.Current.StopIdleApp(app.AppId);
+                        app.Process = null;
+                    }
+                }
+                Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+            }
+            finally
+            {
+                RunLoaingState = false;
+                ChangeRunTxt();
+            }
         }
         catch (Exception ex)
         {
             ex.LogAndShowT(nameof(IdleAppsPageViewModel));
         }
-        finally
-        {
-            RunLoaingState = false;
-            ChangeRunTxt();
-        }
     }
 
     public async void RunStopBtn_Click(SteamApp app)
     {
-        if (SteamTool.IsRunningSteamProcess)
+        try
         {
-            var current = SteamConnectService.Current.ToggleIdleApp(app);
-            var index = IdleGameList.IndexOf(app);
-            if (index >= 0 && !ReferenceEquals(app, current)) IdleGameList[index] = current;
+            if (SteamTool.IsRunningSteamProcess)
+            {
+                var current = SteamConnectService.Current.ToggleIdleApp(app);
+                var index = IdleGameList.IndexOf(app);
+                if (index >= 0 && !ReferenceEquals(app, current)) IdleGameList[index] = current;
 
-            ChangeRunTxt();
-            Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+                ChangeRunTxt();
+                Toast.Show(ToastIcon.Success, Strings.GameList_OperationSuccess);
+            }
+            else
+            {
+                await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            await MessageBox.ShowAsync(Strings.SteamNotRuning, button: MessageBox.Button.OK);
+            // 启动或结束挂机进程失败时不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(IdleAppsPageViewModel));
         }
     }
 
     public async void Refresh_Click()
     {
-        var list = new ObservableCollection<SteamApp>();
-        if (GameLibrarySettings.AFKAppList.Any_Nullable())
+        try
         {
-            while (SteamConnectService.Current.IsLoadingGameList)
-                await Task.Delay(500);
-
-            foreach (var item in GameLibrarySettings.AFKAppList.Value!)
+            var list = new ObservableCollection<SteamApp>();
+            if (GameLibrarySettings.AFKAppList.Any_Nullable())
             {
-                if (SteamConnectService.Current.TryGetRunningIdleApp(item.Key, out var running))
+                while (SteamConnectService.Current.IsLoadingGameList)
+                    await Task.Delay(500);
+
+                foreach (var item in GameLibrarySettings.AFKAppList.Value!)
                 {
-                    list.Add(running!);
-                    continue;
+                    if (SteamConnectService.Current.TryGetRunningIdleApp(item.Key, out var running))
+                    {
+                        list.Add(running!);
+                        continue;
+                    }
+                    var cached = SteamConnectService.Current.SteamApps.Lookup(item.Key);
+                    var app = cached.HasValue ? cached.Value : new SteamApp(item.Key) { Name = item.Value };
+                    app.Process = null;
+                    list.Add(app);
                 }
-                var cached = SteamConnectService.Current.SteamApps.Lookup(item.Key);
-                var app = cached.HasValue ? cached.Value : new SteamApp(item.Key) { Name = item.Value };
-                app.Process = null;
-                list.Add(app);
             }
+            IdleGameList = list;
+            ChangeRunTxt(true);
         }
-        IdleGameList = list;
-        ChangeRunTxt(true);
+        catch (Exception ex)
+        {
+            // 该方法同时被设置变更订阅与界面命令调用，异常不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(IdleAppsPageViewModel));
+        }
     }
 }

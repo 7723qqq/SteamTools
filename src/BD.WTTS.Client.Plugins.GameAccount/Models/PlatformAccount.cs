@@ -36,27 +36,34 @@ public sealed partial class PlatformAccount
             //Browser2.Open(acc);
         });
 
-        DeleteAccountCommand = ReactiveCommand.Create<IAccount>(async acc =>
+        var deleteCommand = ReactiveCommand.Create<IAccount>(async acc =>
         {
             if (await platformSwitcher.DeleteAccountInfo(acc, this))
                 Toast.Show(ToastIcon.Success, Strings.Success_DeletePlatformAccount__.Format(FullName, acc.DisplayName));
         });
+        deleteCommand.ThrownExceptions.Subscribe(ex => ex.LogAndShowT(nameof(PlatformAccount)));
+        DeleteAccountCommand = deleteCommand;
 
-        SetAccountAvatarCommand = ReactiveCommand.Create<IAccount>(async acc =>
+        var setAvatarCommand = ReactiveCommand.Create<IAccount>(async acc =>
         {
             await FilePicker2.PickAsync((path) =>
             {
-                if (!string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(acc.AccountName))
-                {
-                    var imagePath = Path.Combine(PlatformLoginCache, acc.AccountName, "avatar.png");
-                    File.Copy(path, imagePath, true);
-                    acc.ImagePath = "";
-                    acc.ImagePath = imagePath;
-                }
+                // 账号名不安全或缓存目录尚未创建时不能写入，否则会把头像写到缓存目录之外或直接抛异常
+                if (string.IsNullOrEmpty(path) ||
+                    !AccountNameHelper.TryGetAccountCachePath(PlatformLoginCache, acc.AccountName, out var cachePath))
+                    return;
+
+                Directory.CreateDirectory(cachePath);
+                var imagePath = Path.Combine(cachePath, "avatar.png");
+                File.Copy(path, imagePath, true);
+                acc.ImagePath = "";
+                acc.ImagePath = imagePath;
             }, IFilePickerFileType.Images());
         });
+        setAvatarCommand.ThrownExceptions.Subscribe(ex => ex.LogAndShowT(nameof(PlatformAccount)));
+        SetAccountAvatarCommand = setAvatarCommand;
 
-        EditRemarkCommand = ReactiveCommand.Create<IAccount>(async acc =>
+        var editRemarkCommand = ReactiveCommand.Create<IAccount>(async acc =>
         {
             var text = await TextBoxWindowViewModel.ShowDialogAsync(new()
             {
@@ -69,6 +76,8 @@ public sealed partial class PlatformAccount
             acc.AliasName = text;
             platformSwitcher.ChangeUserRemark(acc);
         });
+        editRemarkCommand.ThrownExceptions.Subscribe(ex => ex.LogAndShowT(nameof(PlatformAccount)));
+        EditRemarkCommand = editRemarkCommand;
 
         CopyCommand = ReactiveCommand.Create<string>(async text => await Clipboard2.SetTextAsync(text));
 

@@ -197,7 +197,7 @@
     "BackupPaths": [
       "%LocalAppData%\\GOG.com\\Galaxy\\Configuration\\"
     ],
-    "UniqueIdFile": "HKCU\\Software\\GOG.com\\Galaxy\\settings:userId",
+    "UniqueIdPath": "REG:HKCU\\Software\\GOG.com\\Galaxy\\settings:userId",
     "UniqueIdType": 2
   },
   {
@@ -208,7 +208,7 @@
     "DefaultExePath": "%LocalAppData%\\Discord\\Update.exe",
     "ExeExtraArgs": "--processStart Discord.exe",
     "ExesToEnd": [ "Discord.exe" ],
-    "PathListToClear": [ "SAME_AS_LOGIN_FILES" ],
+    "ClearPaths": [ "SAME_AS_LOGIN_FILES" ],
     "LoginFiles": {
       "%AppData%\\discord\\settings.json": "settings.json",
       "%AppData%\\discord\\Network Persistent State": "Network Persistent State",
@@ -228,7 +228,7 @@
     "CachePaths": [
       "%AppData%\\discord\\Cache\\f_*"
     ],
-    "UniqueIdFile": "%AppData%\\discord\\WattToolkit.id",
+    "UniqueIdPath": "%AppData%\\discord\\WattToolkit.id",
     "UniqueIdType": 1
   }
 ]
