@@ -155,6 +155,73 @@ public sealed class AU11AuthenticatorPluginTest
         Assert.That(second, Is.Not.EqualTo(first), "TOTP 验证码不能被缓存，否则界面会一直显示同一个验证码。");
     }
 
+    [Test]
+    public void VerificationCodeKeepsTheSuppliedHotpCounterAndMatchesTheDevice()
+    {
+        var hotp = new HOTPAuthenticator { SecretKey = [1, 3, 5, 7, 9], Counter = 42 };
+
+        var code = AuthenticatorGeneralImportPageViewModel.ReadVerificationCode(hotp);
+
+        // 修复前读一次 CurrentCode 会把计数器推到 N+1，并显示 code(N+1)。
+        Assert.That(hotp.Counter, Is.EqualTo(42), "核对用的验证码不能改写用户指定的计数器。");
+        // 标准 HOTP 设备在计数器 N 显示 code(N)：拨到 N-1 让 WinAuth 自增到 N 后应得到同一个验证码。
+        hotp.Counter = 41;
+        Assert.That(hotp.CurrentCode, Is.EqualTo(code), "页面应显示设备在计数器 N 显示的验证码。");
+    }
+
+    [Test]
+    public void VerificationCodeRestoresACounterOfZero()
+    {
+        var hotp = new HOTPAuthenticator { SecretKey = [1, 3, 5, 7, 9] };
+
+        AuthenticatorGeneralImportPageViewModel.ReadVerificationCode(hotp);
+
+        Assert.That(hotp.Counter, Is.EqualTo(0), "计数器为 0 时不能被留在 -1 或 1。");
+    }
+
+    [Test]
+    public void VerificationCodeForTimeBasedTokensIsStillRecomputed()
+    {
+        var totp = new TOTPAuthenticator { SecretKey = [1, 3, 5, 7, 9] };
+
+        var first = AuthenticatorGeneralImportPageViewModel.ReadVerificationCode(totp);
+        totp.ServerTimeDiff += totp.Period * 1000L;
+        var second = AuthenticatorGeneralImportPageViewModel.ReadVerificationCode(totp);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.Not.Empty);
+            Assert.That(second, Is.Not.EqualTo(first), "TOTP 验证码不能被缓存或改写。");
+        });
+    }
+
+    [Test]
+    public async Task GeneratingTheVerificationCodeLeavesTheCounterThatWillBeSaved()
+    {
+        using var vm = new AuthenticatorGeneralImportPageViewModel(AuthenticatorPlatform.HOTP)
+        {
+            SecretCode = "MFRGGZDFMZTWQ2LK",
+            AuthType = AuthType.HOTP,
+            CurrentCode = "42",
+        };
+
+        await vm.GenerateCode();
+
+        // Import() 保存的就是这个实例，所以它携带的计数器必须仍是用户输入的 N。
+        var value = (IAuthenticatorValueDTO?)typeof(AuthenticatorGeneralImportPageViewModel)
+            .GetField("importAuthenticatorValueDto", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(vm);
+        Assert.That(value, Is.InstanceOf<HOTPAuthenticator>());
+        var saved = (HOTPAuthenticator)value!;
+        Assert.That(saved.Counter, Is.EqualTo(42));
+
+        // 用同一个实例算出设备在计数器 N 显示的 code(N)：拨到 N-1 让 WinAuth 自增回 N。
+        saved.Counter = 41;
+        var expected = saved.CurrentCode;
+        saved.Counter = 42;
+        Assert.That(vm.CurrentCode, Is.EqualTo(expected), "页面应显示设备在计数器 N 显示的验证码。");
+    }
+
     static async Task<int> ReadLegacyBackupAsync(string xml, List<string?> imported)
     {
         var import = AuthenticatorImportPageViewModel.ReadWattToolKitV1XmlAsync(xml, dto =>
