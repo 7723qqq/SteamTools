@@ -333,12 +333,13 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
         if (isDownloading)
             return;
 
-        if (!IsSupportedServerDistribution)
-            throw new PlatformNotSupportedException();
-
         isDownloading = true;
         try
         {
+            // async void 中未捕获的异常会终止进程，平台不支持时按下载失败提示用户
+            if (!IsSupportedServerDistribution)
+                throw new PlatformNotSupportedException();
+
             var newVersionInfo = NewVersionInfo;
 
         if (newVersionInfo.HasValue())
@@ -547,54 +548,65 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     /// <param name="downloadType"></param>
     protected virtual async void OverwriteUpgrade(string value, bool isIncrement, CloudFileType downloadType = default)
     {
-        if (isIncrement) // 增量更新
+        try
         {
-            OverwriteUpgradePrivate(value);
-        }
-        else // 全量更新
-        {
-            var dirPath = Path.Combine(IOPath.BaseDirectory, Path.GetFileNameWithoutExtension(value));
-
-            if (Directory.Exists(dirPath))
+            if (isIncrement) // 增量更新
             {
-                Directory.Delete(dirPath, true);
+                OverwriteUpgradePrivate(value);
             }
-
-            var isOK = await Task.Run(() =>
+            else // 全量更新
             {
-                try
+                var dirPath = Path.Combine(IOPath.BaseDirectory, Path.GetFileNameWithoutExtension(value));
+
+                if (Directory.Exists(dirPath))
                 {
-                    return downloadType switch
+                    Directory.Delete(dirPath, true);
+                }
+
+                var isOK = await Task.Run(() =>
+                {
+                    try
                     {
-                        CloudFileType.TarGzip
-                            => TarGZipHelper.Unpack(value, dirPath,
-                                progress: new Progress<float>(OnReportDecompressing),
-                                maxProgress: 100f),
-                        CloudFileType.SevenZip
-                            => ISevenZipHelper.Instance.Unpack(value, dirPath,
-                                progress: new Progress<float>(OnReportDecompressing),
-                                maxProgress: 100f),
-                        _ => false,
-                    };
-                }
-                catch (Exception ex)
+                        return downloadType switch
+                        {
+                            CloudFileType.TarGzip
+                                => TarGZipHelper.Unpack(value, dirPath,
+                                    progress: new Progress<float>(OnReportDecompressing),
+                                    maxProgress: 100f),
+                            CloudFileType.SevenZip
+                                => ISevenZipHelper.Instance.Unpack(value, dirPath,
+                                    progress: new Progress<float>(OnReportDecompressing),
+                                    maxProgress: 100f),
+                            _ => false,
+                        };
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error(TAG, ex, "Compressed unpack catch.");
+                        return false;
+                    }
+                });
+                if (isOK)
                 {
-                    Log.Error(TAG, ex, "Compressed unpack catch.");
-                    return false;
+                    OnReport(100f);
+                    IOPath.FileTryDelete(value);
+                    OverwriteUpgradePrivate(dirPath);
                 }
-            });
-            if (isOK)
-            {
-                OnReport(100f);
-                IOPath.FileTryDelete(value);
-                OverwriteUpgradePrivate(dirPath);
+                else
+                {
+                    toast.Show(ToastIcon.Error, AppResources.UpdateUnpackFail);
+                    OnReport(100f);
+                    IsNotStartUpdateing = true;
+                }
             }
-            else
-            {
-                toast.Show(ToastIcon.Error, AppResources.UpdateUnpackFail);
-                OnReport(100f);
-                IsNotStartUpdateing = true;
-            }
+        }
+        catch (Exception ex)
+        {
+            // async void 中未捕获的异常会终止进程，且此时 DownloadUpdate 已认为升级已开始，
+            // 必须在此复位，否则界面会一直停留在「更新中」状态。
+            Log.Error(TAG, ex, nameof(OverwriteUpgrade));
+            OnReport(100f);
+            IsNotStartUpdateing = true;
         }
 
         static async void OverwriteUpgradePrivate(string dirPath)
@@ -618,14 +630,22 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     /// </summary>
     protected virtual async void OpenInAppStore()
     {
-#if WINDOWS
-        if (DesktopBridge.IsRunningAsUwp)
+        try
         {
-            await Browser2.OpenAsync(Constants.Urls.MicrosoftStoreProtocolLink);
-            return;
-        }
+#if WINDOWS
+            if (DesktopBridge.IsRunningAsUwp)
+            {
+                await Browser2.OpenAsync(Constants.Urls.MicrosoftStoreProtocolLink);
+                return;
+            }
 #endif
-        await Browser2.OpenAsync(Constants.Urls.OfficialWebsite);
+            await Browser2.OpenAsync(Constants.Urls.OfficialWebsite);
+        }
+        catch (Exception ex)
+        {
+            // async void 中未捕获的异常会终止进程
+            Log.Error(TAG, ex, nameof(OpenInAppStore));
+        }
     }
 
 #if DEBUG
