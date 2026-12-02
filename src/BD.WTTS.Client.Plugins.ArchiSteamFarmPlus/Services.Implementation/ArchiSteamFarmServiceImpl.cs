@@ -196,6 +196,8 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
                 }
                 catch
                 {
+                    // 读取 MainModule 或结束进程可能因权限不足/进程已退出而失败，
+                    // 同名进程里只有路径匹配的那个需要结束，其余跳过即可
                 }
             }
         }
@@ -230,6 +232,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
             }
             catch (Exception)
             {
+                // 读取版本信息、下载、解压或计算哈希任一步失败都按「文件不一致」处理，返回 false
             }
 
         }
@@ -351,9 +354,11 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         }
         catch (OperationCanceledException)
         {
+            // 停止 ASF 时取消读取属于预期，结束读取循环即可
         }
         catch (ObjectDisposedException)
         {
+            // 停止流程已释放进程与输出流，结束读取循环即可
         }
         catch (Exception ex)
         {
@@ -399,6 +404,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
             }
             catch
             {
+                // 进程可能已退出或已无权限访问，停止流程不能因此中断，finally 仍会释放进程对象
             }
             finally
             {

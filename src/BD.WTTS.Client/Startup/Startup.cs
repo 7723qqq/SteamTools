@@ -23,7 +23,8 @@ public abstract partial class Startup
         }
         catch
         {
-
+            // 无控制台的宿主（GUI 子系统、控制台已分离或已关闭）设置标题必然失败，
+            // 标题只是提示信息，失败不影响启动，忽略即可
         }
     }
 
@@ -307,7 +308,7 @@ public abstract partial class Startup
                 }
                 catch
                 {
-
+                    // 单文件/裁剪等场景下取程序集位置可能失败或为空，退回 AppContext.BaseDirectory 即可
                 }
                 return AppContext.BaseDirectory;
             }
@@ -335,7 +336,7 @@ public abstract partial class Startup
                 }
                 catch
                 {
-
+                    // 候选文件损坏或加载失败时返回 null，交回 CLR 默认解析，DEBUG 下另有调试输出
                 }
 #if DEBUG
                 if (DebugConsole.WriteAssemblyResolve)
@@ -538,7 +539,7 @@ Failed to initialize FileSystem, access denied.
                 }
                 catch
                 {
-
+                    // 退出流程中日志系统可能尚未初始化或已关闭，失败不影响退出，忽略即可
                 }
 
 #if WINDOWS || LINUX || APP_REVERSE_PROXY
@@ -548,7 +549,7 @@ Failed to initialize FileSystem, access denied.
                 }
                 catch
                 {
-
+                    // 退出时的遥测上报失败（网络不可用、SDK 未初始化等）不影响退出，忽略即可
                 }
 #endif
 

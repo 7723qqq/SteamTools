@@ -57,6 +57,7 @@ partial class WindowsPlatformServiceImpl
             // IsPrivilegedProcess
             // https://github.com/dotnet/runtime/pull/77355/files#diff-1c6f0e5208d48036e96fcc9c0243d93595f3ce16f2d1a50f51ba604d930ca69dR87
             PInvoke.Kernel32.SafeObjectHandle? token = null;
+            int error;
             try
             {
                 if (PInvoke.AdvApi32.OpenProcessToken(handle,
@@ -74,13 +75,15 @@ partial class WindowsPlatformServiceImpl
                         return elevation.TokenIsElevated != BOOL.FALSE;
                     }
                 }
+
+                // 必须在释放令牌句柄之前读取，CloseHandle 会覆盖线程上最后一次 P/Invoke 错误码
+                error = Marshal.GetLastPInvokeError();
             }
             finally
             {
                 token?.Dispose();
             }
 
-            var error = Marshal.GetLastPInvokeError();
             throw new Win32Exception(error);
 
             //using WindowsIdentity identity = new(handle);

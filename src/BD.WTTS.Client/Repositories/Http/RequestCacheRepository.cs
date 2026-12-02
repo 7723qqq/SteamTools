@@ -57,7 +57,8 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
         }
         catch
         {
-
+            // 探测已有缓存文件（被占用、无权限等）失败时保持 isWriteFile 原值，
+            // 继续尝试写入，写入失败会走下面的 catch
         }
         if (isWriteFile)
         {
@@ -79,7 +80,7 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
                     }
                     catch
                     {
-
+                        // 取消后清理半成品文件失败（被占用、无权限等）不影响本次结果，忽略即可
                     }
                 }
             }
@@ -137,7 +138,7 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
                 }
                 catch
                 {
-
+                    // 更新使用时间只是缓存淘汰依据，失败不影响本次命中返回，忽略即可
                 }
             });
             try

@@ -37,6 +37,8 @@ partial interface IApplication
         }
         catch
         {
+            // DI 容器尚未构建或未注册日志选项时取不到配置，
+            // 不应因此中断调用方，随后仍会设置 NLog 级别
         }
         SetNLoggerMinLevel(ConvertLogLevel(logLevel));
     }
