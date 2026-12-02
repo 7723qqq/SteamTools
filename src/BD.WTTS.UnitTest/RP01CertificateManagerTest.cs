@@ -9,6 +9,13 @@ namespace BD.WTTS.UnitTest;
 /// <summary>
 /// 根证书管理回归测试
 /// </summary>
+/// <remarks>
+/// <b>覆盖范围限制</b>：测试工程只定义了 <c>UNIT_TEST</c>，没有定义 <c>APP_REVERSE_PROXY</c>，
+/// 因此链接进来的 <c>ICertificateManager.cs</c> 编译的是 <c>#else</c> 分支
+/// （IPC <c>byte[]</c> + MemoryPack 反序列化）。生产环境（<c>APP_REVERSE_PROXY</c>）走的
+/// <c>certificateManager is CertificateManagerImpl impl ? impl.RootCertificatePackable : default</c>
+/// 安全转换分支<b>没有被本测试覆盖</b>，它只由 <c>dotnet build</c> 的编译验证保证。
+/// </remarks>
 public sealed class RP01CertificateManagerTest
 {
     [Test]
@@ -50,12 +57,14 @@ public sealed class RP01CertificateManagerTest
         certificateManager.Setup(x => x.RootCertificatePackable).Returns(new byte[] { 1, 2, 3 });
 
         // 反序列化失败必须被吞掉，否则证书状态查询会因为损坏的缓存数据而抛异常
+        // 注意：这里覆盖的是 #else 分支(IPC byte[] + MemoryPack)，不是生产的 APP_REVERSE_PROXY 分支
         Assert.DoesNotThrow(() => ICertificateManager.Constants.GetRootCertificatePackable(certificateManager.Object));
     }
 
     [Test]
     public void GetRootCertificatePackableReturnsDefaultWhenThereIsNoData()
     {
+        // 同上，只覆盖 #else 分支
         var certificateManager = new Mock<ICertificateManager>();
         certificateManager.Setup(x => x.RootCertificatePackable).Returns((byte[]?)null);
 

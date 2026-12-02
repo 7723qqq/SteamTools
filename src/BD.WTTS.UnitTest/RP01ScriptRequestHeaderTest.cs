@@ -7,57 +7,87 @@ namespace BD.WTTS.UnitTest;
 /// 注入脚本 <c>xxx-steamtool</c> 请求头处理回归测试
 /// </summary>
 /// <remarks>
-/// 注入脚本的 xhr 请求会带上 <c>cookie-steamtool</c> / <c>referer-steamtool</c> 请求头。
-/// 旧实现用无名 <see cref="Cookie"/> 写入 <see cref="CookieContainer"/>，
-/// <see cref="CookieContainer.Add(Cookie)"/> 会抛 <see cref="CookieException"/>，
-/// 导致整个请求以 500 结束。
+/// 旧实现把 <c>cookie-steamtool</c> 用无名 <see cref="Cookie"/> 写入进程级
+/// <see cref="CookieHttpClient.CookieContainer"/>，<see cref="CookieContainer.Add(Cookie)"/> 抛
+/// <see cref="CookieException"/>，整个 xhr 请求以 500 结束。
+/// 现在 Cookie 头只原样转发，容器不再被写入（原因见 <see cref="ScriptRequestHeaderHelper"/> 的类型备注）。
 /// </remarks>
 public sealed class RP01ScriptRequestHeaderTest
 {
     static readonly Uri requestUri = new("https://store.steampowered.com/");
 
     [Test]
-    public void CookieHeaderIsWrittenToTheContainer()
+    public void CookieScriptHeaderIsForwardedAndTheCookieContainerIsNotWritten()
     {
-        var container = new CookieContainer();
+        var container = CookieHttpClient.CookieContainer;
+        var countBefore = container.Count;
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
 
-        var result = ScriptRequestHeaderHelper.TrySetCookies(container, requestUri, "sessionid=abc; steamCountry=CN");
+        // 旧实现在这一步抛 CookieException，导致整个请求 500
+        Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.ApplyScriptHeader(
+            request, "cookie", new StringValues("sessionid=abc; steamCountry=CN")));
 
-        var cookies = container.GetCookies(requestUri);
         Assert.Multiple(() =>
         {
-            Assert.That(result, Is.True);
-            Assert.That(cookies["sessionid"]?.Value, Is.EqualTo("abc"));
-            Assert.That(cookies["steamCountry"]?.Value, Is.EqualTo("CN"));
+            Assert.That(request.Headers.GetValues("cookie"),
+                Is.EqualTo(new[] { "sessionid=abc; steamCountry=CN" }));
+            Assert.That(container.Count, Is.EqualTo(countBefore), "进程级 Cookie 容器不能被写入");
+            Assert.That(container.GetCookies(requestUri).Count, Is.Zero);
         });
     }
 
     [Test]
-    public void CookieRejectedByTheContainerIsSkippedWithoutThrowing()
+    public void MalformedCookieScriptHeaderIsForwardedWithoutThrowing()
     {
-        var container = new CookieContainer();
+        var container = CookieHttpClient.CookieContainer;
+        var countBefore = container.Count;
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
 
-        // 容器不接受的值(例如含逗号)跳过即可，不能中断整个请求
-        Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.TrySetCookies(container, requestUri, "a=1,2; b=3"));
+        Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.ApplyScriptHeader(
+            request, "cookie", new StringValues("=invalid")));
 
-        Assert.That(container.GetCookies(requestUri)["b"]?.Value, Is.EqualTo("3"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(request.Headers.GetValues("cookie"), Is.EqualTo(new[] { "=invalid" }));
+            Assert.That(container.Count, Is.EqualTo(countBefore));
+        });
     }
 
     [Test]
-    public void SetCookiesDropsTheSecondRequestCookie()
+    public void MultipleScriptHeaderValuesAreAllForwarded()
     {
-        // 锁定不使用 CookieContainer.SetCookies 的原因：分号后的内容会被当成第一个 Cookie 的属性
-        var container = new CookieContainer();
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
 
-        container.SetCookies(requestUri, "sessionid=abc; steamCountry=CN");
+        ScriptRequestHeaderHelper.ApplyScriptHeader(
+            request, "cookie", new StringValues(new[] { "a=1", "b=2" }));
 
-        Assert.That(container.GetCookies(requestUri).Count, Is.EqualTo(1));
+        Assert.That(request.Headers.GetValues("cookie"), Is.EqualTo(new[] { "a=1", "b=2" }));
+    }
+
+    [Test]
+    public void RefererIsSetWhenTheValueIsAnAbsoluteUri()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+
+        ScriptRequestHeaderHelper.ApplyScriptHeader(
+            request, "referer", new StringValues("https://steamcommunity.com/"));
+
+        Assert.That(request.Headers.Referrer, Is.EqualTo(new Uri("https://steamcommunity.com/")));
+    }
+
+    [Test]
+    public void InvalidRefererDoesNotThrow()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+
+        Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.ApplyScriptHeader(
+            request, "referer", new StringValues("not a uri")));
     }
 
     [Test]
     public void NamelessCookieCannotBeAddedToTheContainer()
     {
-        // 锁定旧实现失败的原因：CookieContainer 只接受带名字的 Cookie
+        // 锁定旧实现 500 的根因：CookieContainer 只接受带名字的 Cookie
         var container = new CookieContainer();
 
         Assert.Throws<CookieException>(() => container.Add(new Cookie
@@ -69,40 +99,14 @@ public sealed class RP01ScriptRequestHeaderTest
     }
 
     [Test]
-    public void MalformedCookieHeaderDoesNotThrow()
+    public void SetCookiesDropsTheSecondRequestCookie()
     {
+        // 锁定 CookieContainer.SetCookies 同样不能用于请求 Cookie 头：
+        // 它按响应 Set-Cookie 解析，分号后的内容会被当成第一个 Cookie 的属性
         var container = new CookieContainer();
 
-        // 容器写入失败不能中断请求，Cookie 头已直接转发
-        Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.TrySetCookies(container, requestUri, "=invalid"));
-    }
+        container.SetCookies(requestUri, "sessionid=abc; steamCountry=CN");
 
-    [Test]
-    public void EmptyCookieHeaderIsIgnored()
-    {
-        var container = new CookieContainer();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(ScriptRequestHeaderHelper.TrySetCookies(container, requestUri, null), Is.False);
-            Assert.That(ScriptRequestHeaderHelper.TrySetCookies(container, requestUri, string.Empty), Is.False);
-            Assert.That(container.GetCookies(requestUri).Count, Is.Zero);
-        });
-    }
-
-    [Test]
-    public void RefererIsSetOnlyWhenTheValueIsAnAbsoluteUri()
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(ScriptRequestHeaderHelper.TrySetReferer(request, "https://steamcommunity.com/"), Is.True);
-            Assert.That(request.Headers.Referrer, Is.EqualTo(new Uri("https://steamcommunity.com/")));
-            // 非法值不得抛出，也不得覆盖已设置的 Referer
-            Assert.That(ScriptRequestHeaderHelper.TrySetReferer(request, "not a uri"), Is.False);
-            Assert.That(ScriptRequestHeaderHelper.TrySetReferer(request, null), Is.False);
-            Assert.That(request.Headers.Referrer, Is.EqualTo(new Uri("https://steamcommunity.com/")));
-        });
+        Assert.That(container.GetCookies(requestUri).Count, Is.EqualTo(1));
     }
 }

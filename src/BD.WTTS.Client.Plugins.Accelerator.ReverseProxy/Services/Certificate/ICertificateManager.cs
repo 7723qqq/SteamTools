@@ -63,7 +63,8 @@ public interface ICertificateManager
         internal static X509CertificatePackable GetRootCertificatePackable(ICertificateManager certificateManager)
         {
 #if APP_REVERSE_PROXY
-            return ((CertificateManagerImpl)certificateManager).RootCertificatePackable;
+            // 用安全转换：传入 IPC 代理或其它实现时返回默认值(视为未安装)，不能抛 InvalidCastException
+            return certificateManager is CertificateManagerImpl impl ? impl.RootCertificatePackable : default;
 #else
             try
             {
