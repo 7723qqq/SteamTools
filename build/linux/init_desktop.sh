@@ -7,7 +7,7 @@ rm -rf "$HOME/Desktop/Watt Toolkit.desktop" 2>/dev/null
 echo "#!/usr/bin/env xdg-open
 [Desktop Entry]
 Name=Watt Toolkit
-Exec=$base_path/$exec_name.sh
+Exec=\"$base_path/$exec_name.sh\"
 Icon=$base_path/Icons/Watt-Toolkit.png
 Terminal=false
 Type=Application

@@ -431,7 +431,7 @@ InitDesktop() {
     cat <<EOT > "$target_dir/Watt Toolkit.desktop"
 [Desktop Entry]
 Name=Watt Toolkit
-Exec=$base_path/$exec_name.sh
+Exec="$base_path/$exec_name.sh"
 Icon=$base_path/Icons/Watt-Toolkit.png
 Terminal=false
 Type=Application
