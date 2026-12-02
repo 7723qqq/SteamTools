@@ -24,6 +24,7 @@ sealed class HttpProxyMiddleware
         var input = context.Transport.Input;
         var output = context.Transport.Output;
         var request = new HttpRequestHandler();
+        var tunnelEstablished = false;
 
         while (context.ConnectionClosed.IsCancellationRequested == false)
         {
@@ -41,6 +42,7 @@ sealed class HttpProxyMiddleware
                     {
                         input.AdvanceTo(consumed);
                         await output.WriteAsync(http200, context.ConnectionClosed);
+                        tunnelEstablished = true;
                     }
                     else
                     {
@@ -64,7 +66,12 @@ sealed class HttpProxyMiddleware
             }
             catch (Exception)
             {
-                await output.WriteAsync(http400, context.ConnectionClosed);
+                // 隧道已应答 200 后不能再写 HTTP 状态行，否则客户端会把状态行当成隧道内的数据，
+                // 表现为 TLS 解析失败而不是连接失败
+                if (tunnelEstablished == false)
+                {
+                    await output.WriteAsync(http400, context.ConnectionClosed);
+                }
                 break;
             }
         }

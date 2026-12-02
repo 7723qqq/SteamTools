@@ -48,10 +48,38 @@ public interface ICertificateManager
                 var filePath = certificateManager.GetCerFilePathGeneratedWhenNoFileExists();
                 if (filePath == null)
                     return false;
+
+                // 生成或加载证书后要重新读取证书数据，否则仍用默认值的 packable 判断，
+                // 证书已安装并受信任时也会返回 false
+                packable = GetRootCertificatePackable(certificateManager);
+                if (EqualityComparer<X509CertificatePackable>.Default.Equals(packable, default))
+                    return false;
             }
 
             var isInstalled = IsCertificateInstalled(platformService, packable);
             return isInstalled;
+        }
+
+        internal static X509CertificatePackable GetRootCertificatePackable(ICertificateManager certificateManager)
+        {
+#if APP_REVERSE_PROXY
+            return ((CertificateManagerImpl)certificateManager).RootCertificatePackable;
+#else
+            try
+            {
+                var packableBytes = certificateManager.RootCertificatePackable;
+                if (packableBytes.Any_Nullable())
+                {
+                    var result = MemoryPackSerializer.Deserialize<X509CertificatePackable>(packableBytes);
+                    return result;
+                }
+            }
+            catch
+            {
+
+            }
+            return default;
+#endif
         }
 
         internal static void TrustRootCertificate(
@@ -84,15 +112,15 @@ public interface ICertificateManager
                 if (cerFilePath == null)
                     return;
 
-                void TrustRootCertificateMacOS()
+                // 失败时重试，但必须有上限：平台服务持续返回 false 时(例如用户取消授权)
+                // 原先的递归重试会无限递归直到栈溢出
+                const int maxAttempts = 3;
+                for (var attempt = 0; attempt < maxAttempts; attempt++)
                 {
                     var result = platformService.TrustRootCertificateAsync(cerFilePath);
-                    if (result.HasValue && !result.Value)
-                    {
-                        TrustRootCertificateMacOS();
-                    }
+                    if (!result.HasValue || result.Value)
+                        break;
                 }
-                TrustRootCertificateMacOS();
             }
             else if (OperatingSystem.IsLinux())
             {
@@ -138,26 +166,7 @@ public interface ICertificateManager
             }
 
             X509CertificatePackable GetRootCertificatePackable()
-            {
-#if APP_REVERSE_PROXY
-                return ((CertificateManagerImpl)certificateManager).RootCertificatePackable;
-#else
-                try
-                {
-                    var packableBytes = certificateManager.RootCertificatePackable;
-                    if (packableBytes.Any_Nullable())
-                    {
-                        var result = MemoryPackSerializer.Deserialize<X509CertificatePackable>(packableBytes);
-                        return result;
-                    }
-                }
-                catch
-                {
-
-                }
-                return default;
-#endif
-            }
+                => Constants.GetRootCertificatePackable(certificateManager);
 
             // 获取证书数据
             var packable = GetRootCertificatePackable();
