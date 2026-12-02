@@ -32,11 +32,7 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         domainConfigs = new();
         scriptsContent = new();
         AddDomainConfigs(domainConfigs, reverseProxyService.ProxyDomains);
-        hasPathPattern = domainConfigs.Keys.Any(static k =>
-        {
-            var raw = k.ToString();
-            return raw.StartsWith('/') && raw.AsSpan(1).Contains('/');
-        });
+        hasPathPattern = domainConfigs.Keys.Any(static k => DomainPatternHelper.ContainsPathItem(k.ToString()));
         scriptConfigs = BuildScriptConfigs(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
         scriptHostMatchers = BuildScriptHostMatchers(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
         LoadScriptContent(scriptsContent, reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
