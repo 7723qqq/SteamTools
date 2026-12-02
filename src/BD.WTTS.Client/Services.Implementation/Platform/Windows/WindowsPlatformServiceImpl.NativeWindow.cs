@@ -188,35 +188,58 @@ partial class WindowsPlatformServiceImpl
         }
     }
 
-    public string? GetWallerpaperImagePath()
+    /// <summary>
+    /// 读取当前桌面壁纸图片路径所需的缓冲区长度(字符数)，MAX_PATH
+    /// </summary>
+    const int WallpaperPathBufferLength = 260;
+
+    /// <summary>
+    /// 获取当前桌面壁纸图片路径，未设置图片壁纸时返回空字符串，调用失败时返回 <see langword="null"/>
+    /// </summary>
+    static string? GetDesktopWallpaperPathCore()
     {
-        IntPtr p = IntPtr.Zero;
-        User32.SystemParametersInfo(
-            User32.SystemParametersInfoAction.SPI_GETDESKWALLPAPER,
-            300,
-            p,
-            User32.SystemParametersInfoFlags.None);
-        var result = Marshal.PtrToStringAuto(p);  //默认桌面路径
-        Marshal.FreeHGlobal(p);
-        return result;
+        // SystemParametersInfo 需要调用方提供缓冲区，传入 IntPtr.Zero 时调用必定失败
+        var buffer = Marshal.AllocHGlobal(WallpaperPathBufferLength * sizeof(char));
+        try
+        {
+            Marshal.WriteInt16(buffer, 0);
+            if (!Interop.User32.SystemParametersInfoW(
+                Interop.User32.SPI_GETDESKWALLPAPER,
+                WallpaperPathBufferLength,
+                buffer,
+                0))
+            {
+                return null;
+            }
+            return Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
+
+    public string? GetWallerpaperImagePath() => GetDesktopWallpaperPathCore();
 
     public void ResetWallerpaper()
     {
-        //string result = string.Empty;
-        IntPtr p = IntPtr.Zero;
-        User32.SystemParametersInfo(
-            User32.SystemParametersInfoAction.SPI_GETDESKWALLPAPER,
-            300,
-            p,
-            User32.SystemParametersInfoFlags.None);
-        //result = Marshal.PtrToStringAuto(p);  //默认桌面路径
-        User32.SystemParametersInfo(
-            User32.SystemParametersInfoAction.SPI_SETDESKWALLPAPER,
-            1,
-            p,
-            User32.SystemParametersInfoFlags.SPIF_UPDATEINIFILE | User32.SystemParametersInfoFlags.SPIF_SENDWININICHANGE);
-        Marshal.FreeHGlobal(p);
+        // 重新应用当前壁纸以刷新桌面，没有壁纸时不能传入空指针，否则会清除桌面壁纸
+        var path = GetDesktopWallpaperPathCore();
+        if (string.IsNullOrEmpty(path))
+            return;
+        var buffer = Marshal.StringToHGlobalUni(path);
+        try
+        {
+            Interop.User32.SystemParametersInfoW(
+                Interop.User32.SPI_SETDESKWALLPAPER,
+                0,
+                buffer,
+                Interop.User32.SPIF_UPDATEINIFILE | Interop.User32.SPIF_SENDWININICHANGE);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     public void SetParentWindow(IntPtr source, IntPtr dest)

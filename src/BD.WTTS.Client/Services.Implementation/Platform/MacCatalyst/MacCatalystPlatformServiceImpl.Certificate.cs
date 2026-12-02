@@ -125,7 +125,10 @@ partial class MacCatalystPlatformServiceImpl
         using (var auth = Authorization.Create(defaults))
         {
             if (auth == null)
+            {
                 Toast.Show(ToastIcon.Error, Strings.L10nCore_AuthorizationError);
+                return (int)AuthorizationStatus.ToolExecuteFailure;
+            }
             Console.WriteLine($"{path} {string.Join(" ", args)}");
             return auth.ExecuteWithPrivileges(path!, AuthorizationFlags.Defaults, args);
         }
