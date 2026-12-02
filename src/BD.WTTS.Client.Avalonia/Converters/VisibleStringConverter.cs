@@ -19,7 +19,9 @@ public sealed class VisibleStringConverter : IMultiValueConverter
                 return null;
             }
         }
-        return values;
+        // The first value is not a flag yet (an unset binding for example), keep the previous value
+        // instead of handing the raw value list to the target.
+        return this.DoNothing();
     }
 
 }

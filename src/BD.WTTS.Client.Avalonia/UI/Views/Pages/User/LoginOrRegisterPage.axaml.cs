@@ -56,13 +56,21 @@ public partial class LoginOrRegisterPage : ReactiveUserControl<LoginOrRegisterWi
 
     private async void Current_Activated(object? sender, ActivatedEventArgs e)
     {
-        if (e is ProtocolActivatedEventArgs protocolArgs &&
-            protocolArgs.Uri.ToString() is var loginUrl &&
-            loginUrl.StartsWith(Constants.UrlSchemes.Login, StringComparison.Ordinal))
+        try
         {
-            //var token = loginUrl.TrimStart(Constants.UrlSchemes.Login);
-            var token = loginUrl[Constants.UrlSchemes.Login.Length..];
-            await ThirdPartyLoginHelper.LoginForStr(token);
+            if (e is ProtocolActivatedEventArgs protocolArgs &&
+                protocolArgs.Uri.ToString() is var loginUrl &&
+                loginUrl.StartsWith(Constants.UrlSchemes.Login, StringComparison.Ordinal))
+            {
+                //var token = loginUrl.TrimStart(Constants.UrlSchemes.Login);
+                var token = loginUrl[Constants.UrlSchemes.Login.Length..];
+                await ThirdPartyLoginHelper.LoginForStr(token);
+            }
+        }
+        catch (Exception ex)
+        {
+            // An exception escaping this async void handler would terminate the process.
+            Log.Error(nameof(LoginOrRegisterPage), ex, nameof(Current_Activated));
         }
     }
 
