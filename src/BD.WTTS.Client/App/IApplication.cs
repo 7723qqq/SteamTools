@@ -47,6 +47,7 @@ public partial interface IApplication
         }
         catch
         {
+            // 单文件/AOT 等场景下取程序集位置可能失败，无法判断时按 SCD 处理
         }
         return DeploymentMode.SCD;
     });

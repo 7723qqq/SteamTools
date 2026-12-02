@@ -100,6 +100,7 @@ partial class ScheduledTaskServiceImpl
             }
             catch (ObjectDisposedException)
             {
+                // 上一次的取消源可能已被释放，无需再取消，忽略即可
             }
         }
         try
@@ -125,7 +126,7 @@ partial class ScheduledTaskServiceImpl
         }
         catch (OperationCanceledException)
         {
-
+            // 等待超时或被后一次调用取消属于预期，finally 仍会结束并释放进程
         }
         catch (Exception e)
         {
@@ -149,7 +150,7 @@ partial class ScheduledTaskServiceImpl
                     }
                     catch
                     {
-
+                        // 进程树与单个进程都已无法结束（进程已退出或无权限），忽略即可
                     }
                 }
                 try
@@ -158,7 +159,7 @@ partial class ScheduledTaskServiceImpl
                 }
                 catch
                 {
-
+                    // 退出流程中释放进程对象失败不影响结果，忽略即可
                 }
             }
         }

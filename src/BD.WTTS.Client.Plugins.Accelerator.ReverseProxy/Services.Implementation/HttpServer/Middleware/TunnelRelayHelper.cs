@@ -25,6 +25,7 @@ static class TunnelRelayHelper
                 }
                 catch
                 {
+                    // 对端可能已关闭或重置连接，半关闭失败不影响另一方向的排空收尾，忽略即可
                 }
             }
         }
@@ -36,6 +37,7 @@ static class TunnelRelayHelper
             }
             catch
             {
+                // 管道可能已被对端完成或已取消，完成失败不影响另一方向的排空收尾，忽略即可
             }
         }
 
@@ -59,6 +61,7 @@ static class TunnelRelayHelper
             }
             catch
             {
+                // 另一方向的失败由下面的 ObserveAsync 统一观察，这里只关心排空是否结束，忽略即可
             }
         }
 
@@ -116,12 +119,15 @@ static class TunnelRelayHelper
         }
         catch (OperationCanceledException)
         {
+            // 转发被 relayCts 取消属于正常收尾，忽略即可
         }
         catch (IOException)
         {
+            // 连接被对端关闭或重置属于隧道正常结束，忽略即可
         }
         catch (ObjectDisposedException)
         {
+            // 收尾阶段连接流可能已被释放，忽略即可
         }
     }
 }
