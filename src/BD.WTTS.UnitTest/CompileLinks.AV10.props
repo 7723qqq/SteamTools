@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <!-- AV10 回归测试需要编译 AOT 下的 IPC 源生成序列化上下文（生产代码以 WTTS_NATIVE_AOT 包裹） -->
+    <DefineConstants>WTTS_NATIVE_AOT;$(DefineConstants)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- AV10 回归测试需要链接的生产源码 -->
+    <Compile Include="..\BD.WTTS.Client.IPC\Serialization\PlatformIpcJsonSerializerContext.cs">
+      <LinkBase>Serialization</LinkBase>
+    </Compile>
+    <!-- 还原生产 AOT 的注册集合：反向代理工程自己的上下文在非 AOT 构建下不编译 -->
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Serialization\AcceleratorIpcJsonSerializerContext.cs">
+      <LinkBase>Serialization</LinkBase>
+    </Compile>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 生产工程经 ImplicitUsings.BCL.cs / ImplicitUsings.MessagePack.cs 提供的全局 using -->
+    <Using Include="Microsoft.Win32" />
+    <Using Include="MemoryPack" />
+  </ItemGroup>
+</Project>

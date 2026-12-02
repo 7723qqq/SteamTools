@@ -16,6 +16,11 @@ namespace BD.WTTS.Serialization;
 [JsonSerializable(typeof(ToastLength))]
 [JsonSerializable(typeof(IPCToastService.ToastIcon))]
 [JsonSerializable(typeof(IPCToastService.ToastText))]
+// IPCPlatformService.ReadRegistryKey/SetRegistryKey/DeleteRegistryKey 的参数，
+// 主进程未提权时会经 IPC 转发给提权进程，缺少此元数据时 AOT 下序列化会抛 NotSupportedException
+[JsonSerializable(typeof(Microsoft.Win32.RegistryView))]
+// IReverseProxyService.GetLogUpdateAsync 的参数，代理日志控制台读取日志时使用
+[JsonSerializable(typeof(Guid))]
 #if !LIB_CLIENT_IPC
 [JsonSerializable(typeof(OperationResult))]
 [JsonSerializable(typeof(OperationResult<List<(string ip, string domain)>>))]
