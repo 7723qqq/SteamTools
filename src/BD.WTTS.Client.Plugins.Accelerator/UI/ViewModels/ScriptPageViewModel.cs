@@ -62,22 +62,30 @@ public partial class ScriptPageViewModel : TabItemViewModel
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Sort(SortExpressionComparer<ScriptDTO>.Ascending(x => x.Order).ThenBy(x => x.Name))
             .Bind(out _ProxyScripts)
-            .Subscribe(_ => this.RaisePropertyChanged(nameof(IsProxyScriptsEmpty)));
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(IsProxyScriptsEmpty)))
+            .AddTo(this);
     }
 
     public async void OpenScriptStoreWindow()
     {
-        if (UserService.Current.IsAuthenticated == false)
+        try
         {
-            Toast.Show(ToastIcon.Error, Strings.L10nAccel_146);
-            UserService.Current.ShowWindow();
-            return;
+            if (UserService.Current.IsAuthenticated == false)
+            {
+                Toast.Show(ToastIcon.Error, Strings.L10nAccel_146);
+                UserService.Current.ShowWindow();
+                return;
+            }
+            using var model = new ScriptStorePageViewModel();
+            await IWindowManager.Instance.ShowTaskDialogAsync(model,
+                           Strings.ScriptStore,
+                           pageContent: new ScriptStorePage(),
+                           isOkButton: false);
         }
-        using var model = new ScriptStorePageViewModel();
-        await IWindowManager.Instance.ShowTaskDialogAsync(model,
-                       Strings.ScriptStore,
-                       pageContent: new ScriptStorePage(),
-                       isOkButton: false);
+        catch (Exception ex)
+        {
+            ex.LogAndShowT();
+        }
     }
 
     public void DownloadScriptItem(ScriptDTO model)
@@ -85,96 +93,119 @@ public partial class ScriptPageViewModel : TabItemViewModel
         ProxyService.Current.DownloadScript(model);
     }
 
-    public void DeleteScriptItemButton(ScriptDTO script)
+    public void DeleteScriptItemButton(ScriptDTO script) => DeleteScriptItemAsync(script);
+
+    public void DeleteNoFileScriptItemButton(ScriptDTO script) => DeleteNoFileScriptItemAsync(script);
+
+    async Task DeleteScriptItemAsync(ScriptDTO script)
     {
-        MessageBox.ShowAsync(Strings.Script_DeleteItem, button: MessageBox.Button.OKCancel).ContinueWith(async (s) =>
+        try
         {
-            if (s.Result == MessageBox.Result.OK)
+            if (await MessageBox.ShowAsync(Strings.Script_DeleteItem, button: MessageBox.Button.OKCancel) != MessageBox.Result.OK)
+                return;
+
+            var item = await Ioc.Get<IScriptManager>().DeleteScriptAsync(script);
+            if (item.IsSuccess)
             {
-                var item = await Ioc.Get<IScriptManager>().DeleteScriptAsync(script);
-                if (item.IsSuccess)
+                if (ProxyService.Current.ProxyScripts != null)
                 {
-                    if (ProxyService.Current.ProxyScripts != null)
-                    {
-                        ProxyService.Current.ProxyScripts.Remove(script);
-                    }
+                    ProxyService.Current.ProxyScripts.Remove(script);
                 }
-                Toast.Show(item.IsSuccess ? ToastIcon.Success : ToastIcon.Error, item.Message);
             }
-        });
+            Toast.Show(item.IsSuccess ? ToastIcon.Success : ToastIcon.Error, item.Message);
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT();
+        }
     }
 
-    public void DeleteNoFileScriptItemButton(ScriptDTO script)
+    async Task DeleteNoFileScriptItemAsync(ScriptDTO script)
     {
-        var result = MessageBox.ShowAsync(Strings.Script_NoFileDeleteItem, button: MessageBox.Button.OKCancel).ContinueWith(async (s) =>
+        try
         {
-            if (s.Result == MessageBox.Result.OK)
+            if (await MessageBox.ShowAsync(Strings.Script_NoFileDeleteItem, button: MessageBox.Button.OKCancel) != MessageBox.Result.OK)
+                return;
+
+            var item = await IScriptManager.Instance.DeleteScriptAsync(script);
+            if (item.IsSuccess)
             {
-                var item = await IScriptManager.Instance.DeleteScriptAsync(script);
-                if (item.IsSuccess)
+                if (ProxyService.Current.ProxyScripts != null)
                 {
-                    if (ProxyService.Current.ProxyScripts != null)
-                    {
-                        ProxyService.Current.ProxyScripts.Remove(script);
-                    }
+                    ProxyService.Current.ProxyScripts.Remove(script);
                 }
-                Toast.Show(item.IsSuccess ? ToastIcon.Success : ToastIcon.Error, item.Message);
             }
-        });
+            Toast.Show(item.IsSuccess ? ToastIcon.Success : ToastIcon.Error, item.Message);
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT();
+        }
     }
 
     public void EditScriptItem(ScriptDTO script)
     {
         var url = Path.Combine(Plugin.Instance.AppDataDirectory, script.FilePath);
         var fileInfo = new FileInfo(url);
-        if (fileInfo.Exists)
-        {
-            IPlatformService.Instance.OpenFileByTextReader(url);
-            var result = MessageBox.ShowAsync(Strings.Script_EditTxt, button: MessageBox.Button.OKCancel).ContinueWith(async (s) =>
-            {
-                if (s.Result == MessageBox.Result.OK)
-                {
-                    var rsp = await Ioc.Get<IScriptManager>().AddScriptAsync(url, script, isCompile: script.IsCompile, order: script.Order, ignoreCache: true);
-                    if (rsp.IsSuccess)
-                    {
-                        if (ProxyService.Current.ProxyScripts.Items.Any() && rsp.Content != null)
-                        {
-                            ProxyService.Current.ProxyScripts.Replace(script, rsp.Content);
-                            Toast.Show(ToastIcon.Success, Strings.Success_.Format(Strings.Script_Edit));
-                        }
-                    }
-                }
-            });
-        }
-        else
+        if (!fileInfo.Exists)
         {
             DeleteNoFileScriptItemButton(script);
+            return;
         }
 
+        IPlatformService.Instance.OpenFileByTextReader(url);
+        EditScriptItemAsync(script, url);
+    }
+
+    async Task EditScriptItemAsync(ScriptDTO script, string url)
+    {
+        try
+        {
+            if (await MessageBox.ShowAsync(Strings.Script_EditTxt, button: MessageBox.Button.OKCancel) != MessageBox.Result.OK)
+                return;
+
+            var rsp = await Ioc.Get<IScriptManager>().AddScriptAsync(url, script, isCompile: script.IsCompile, order: script.Order, ignoreCache: true);
+            if (rsp.IsSuccess && rsp.Content != null && ProxyService.Current.ProxyScripts.Items.Any())
+            {
+                ProxyService.Current.ProxyScripts.Replace(script, rsp.Content);
+                Toast.Show(ToastIcon.Success, Strings.Success_.Format(Strings.Script_Edit));
+            }
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT();
+        }
     }
 
     public async void RefreshScriptItem(ScriptDTO script)
     {
-        if (script?.FilePath != null)
+        try
         {
-            var item = await IScriptManager.Instance.AddScriptAsync(Path.Combine(Plugin.Instance.AppDataDirectory, script.FilePath), script, order: script.Order, isCompile: script.IsCompile, ignoreCache: true);
-            if (item.IsSuccess)
+            if (script?.FilePath != null)
             {
-                if (item.Content != null)
+                var item = await IScriptManager.Instance.AddScriptAsync(Path.Combine(Plugin.Instance.AppDataDirectory, script.FilePath), script, order: script.Order, isCompile: script.IsCompile, ignoreCache: true);
+                if (item.IsSuccess)
                 {
-                    ProxyService.Current.ProxyScripts.Replace(script, item.Content);
-                    Toast.Show(ToastIcon.Success, Strings.RefreshOK);
+                    if (item.Content != null)
+                    {
+                        ProxyService.Current.ProxyScripts.Replace(script, item.Content);
+                        Toast.Show(ToastIcon.Success, Strings.RefreshOK);
+                    }
+                    else
+                    {
+                        script.Disable = true;
+                        Toast.Show(ToastIcon.Error, item.Message);
+                    }
                 }
                 else
                 {
-                    script.Disable = true;
-                    Toast.Show(ToastIcon.Error, item.Message);
+                    DeleteNoFileScriptItemButton(script);
                 }
             }
-            else
-            {
-                DeleteNoFileScriptItemButton(script);
-            }
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT();
         }
     }
 }
