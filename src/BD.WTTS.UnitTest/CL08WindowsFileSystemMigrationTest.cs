@@ -103,16 +103,49 @@ public sealed class CL08WindowsFileSystemMigrationTest
     }
 
     /// <summary>
-    /// 复制中断（只写了 Hash 文件）时不能删除旧文件，否则新目录上没有数据
+    /// Hash 文件存在但目标库缺失（上次复制被中断）：删掉陈旧标记后重做复制，迁移完成而不是永久卡住
     /// </summary>
     [Test]
-    public void InterruptedCopyKeepsOldFiles()
+    public void StaleHashFileWithMissingDestinationRedoesCopy()
     {
         var oldDir = CreateTempDir("old");
         var newDir = CreateTempDir("new");
         try
         {
             File.WriteAllBytes(Path.Combine(oldDir, dbFiles[0]), new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(Path.Combine(oldDir, dbFiles[2]), new byte[] { 7 });
+            // 上次复制在写完 Hash 之后中断，目标库没有落地
+            File.WriteAllBytes(Path.Combine(newDir, dbFiles[0]) + "_hash.tmp", new byte[] { 0 });
+
+            WindowsFileSystem.MigrateDbFiles(oldDir, newDir, dbFiles, isPrivilegedProcess: true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(File.ReadAllBytes(Path.Combine(newDir, dbFiles[0])), Is.EqualTo(new byte[] { 1, 2, 3, 4 }), "应重做复制");
+                Assert.That(File.Exists(Path.Combine(newDir, dbFiles[2])), Is.True, "附属文件也应补齐");
+                Assert.That(File.Exists(Path.Combine(oldDir, dbFiles[0])), Is.False, "校验通过后旧文件应删除");
+                Assert.That(File.Exists(Path.Combine(newDir, dbFiles[0]) + "_hash.tmp"), Is.False);
+            });
+        }
+        finally
+        {
+            DeleteDir(oldDir);
+            DeleteDir(newDir);
+        }
+    }
+
+    /// <summary>
+    /// 目标库存在但与记录的 Hash 不一致（例如应用已在新目录建了库）：不能删除旧文件，也不能覆盖新目录上的库
+    /// </summary>
+    [Test]
+    public void MismatchedDestinationKeepsOldFiles()
+    {
+        var oldDir = CreateTempDir("old");
+        var newDir = CreateTempDir("new");
+        try
+        {
+            File.WriteAllBytes(Path.Combine(oldDir, dbFiles[0]), new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(Path.Combine(newDir, dbFiles[0]), new byte[] { 9, 9 });
             File.WriteAllBytes(Path.Combine(newDir, dbFiles[0]) + "_hash.tmp", new byte[] { 0 });
 
             WindowsFileSystem.MigrateDbFiles(oldDir, newDir, dbFiles, isPrivilegedProcess: true);
@@ -120,7 +153,7 @@ public sealed class CL08WindowsFileSystemMigrationTest
             Assert.Multiple(() =>
             {
                 Assert.That(File.Exists(Path.Combine(oldDir, dbFiles[0])), Is.True, "旧文件必须保留");
-                Assert.That(File.Exists(Path.Combine(newDir, dbFiles[0])), Is.False);
+                Assert.That(File.ReadAllBytes(Path.Combine(newDir, dbFiles[0])), Is.EqualTo(new byte[] { 9, 9 }), "不能覆盖新目录上的库");
             });
         }
         finally

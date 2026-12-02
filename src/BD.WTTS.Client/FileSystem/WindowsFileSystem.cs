@@ -87,19 +87,20 @@ sealed class WindowsFileSystem : IOPath.FileSystemBase
         // 主进程将数据库文件复制到当前存储目录，并标记
         if (!File.Exists(destFilePath))
         {
+            // Hash 文件存在但目标库缺失说明上次复制被中断（磁盘满 / IO 错误 / 进程被杀），
+            // 删掉陈旧标记后重做，否则迁移会永久卡住：应用在新目录建空库启动，用户数据永远留在旧目录
+            if (File.Exists(hashFilePath))
+                IOPath.FileTryDelete(hashFilePath);
+
             // 复制文件并记录 Hash
-            if (!File.Exists(hashFilePath))
+            var hash = CalcHashData(dbFilePath);
+            File.WriteAllBytes(hashFilePath, hash);
+            File.Copy(dbFilePath, destFilePath, true);
+            for (var i = 1; i < dbFiles.Length; i++)
             {
-                var hash = CalcHashData(dbFilePath);
-                File.WriteAllBytes(hashFilePath, hash);
-                File.Copy(dbFilePath, destFilePath, true);
-                for (var i = 1; i < dbFiles.Length; i++)
-                {
-                    // -shm / -wal 只在数据库连接打开时存在，缺失时不能中断启动
-                    IOPath.CopyFile(Path.Combine(oldAppData, dbFiles[i]), Path.Combine(newAppData, dbFiles[i]), true);
-                }
+                // -shm / -wal 只在数据库连接打开时存在，缺失时不能中断启动
+                IOPath.CopyFile(Path.Combine(oldAppData, dbFiles[i]), Path.Combine(newAppData, dbFiles[i]), true);
             }
-            // Hash 文件存在，也忽略
         }
 
         if (isPrivilegedProcess && File.Exists(hashFilePath) && File.Exists(destFilePath))
