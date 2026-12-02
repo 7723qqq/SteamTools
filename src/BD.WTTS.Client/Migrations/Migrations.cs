@@ -121,40 +121,9 @@ public static class Migrations
             };
             var certFiles = certFileNames.Select(x =>
                 Path.Combine(IOPath.AppDataDirectory, x)).ToArray();
-            if (certFiles.All(File.Exists))
-            {
-                var certNewFiles = certFileNames.Select(x =>
-                    Path.Combine(IOPath.AppDataDirectory, "Plugins", "Accelerator", x)).ToArray();
-                if (!certNewFiles.All(File.Exists))
-                {
-                    var baseDir = Path.GetDirectoryName(certNewFiles[0]);
-                    if (baseDir != null)
-                        IOPath.DirCreateByNotExists(baseDir);
-                    for (int i = 0; i < certNewFiles.Length; i++)
-                    {
-                        try
-                        {
-                            File.Move(certFiles[i], certNewFiles[i]);
-                        }
-                        catch
-                        {
-
-                        }
-                    }
-                }
-            }
-
-            foreach (var item in certFiles)
-            {
-                try
-                {
-                    File.Delete(item);
-                }
-                catch
-                {
-
-                }
-            }
+            var certNewFiles = certFileNames.Select(x =>
+                Path.Combine(IOPath.AppDataDirectory, "Plugins", "Accelerator", x)).ToArray();
+            MoveCertificateFiles(certFiles, certNewFiles);
 
             var localAccelerateFilePath = Path.Combine(IOPath.AppDataDirectory, "LOCAL_ACCELERATE.json");
 
@@ -170,6 +139,54 @@ public static class Migrations
         catch (Exception e)
         {
             Log.Error(nameof(Migrations), e, "MoveAcceleratorFail");
+        }
+    }
+
+    /// <summary>
+    /// 迁移证书文件到新位置，仅在对应目标文件已存在时删除源文件，迁移失败不得丢失证书
+    /// </summary>
+    /// <param name="certFiles">旧位置的证书文件路径</param>
+    /// <param name="certNewFiles">新位置的证书文件路径，与 <paramref name="certFiles"/> 一一对应</param>
+    internal static void MoveCertificateFiles(string[] certFiles, string[] certNewFiles)
+    {
+        // 源文件不完整时不迁移也不删除，否则会丢失仅存的证书
+        if (!certFiles.All(File.Exists))
+            return;
+
+        if (!certNewFiles.All(File.Exists))
+        {
+            var baseDir = Path.GetDirectoryName(certNewFiles[0]);
+            if (baseDir != null)
+                IOPath.DirCreateByNotExists(baseDir);
+            for (int i = 0; i < certNewFiles.Length; i++)
+            {
+                try
+                {
+                    File.Move(certFiles[i], certNewFiles[i]);
+                }
+                catch (Exception e)
+                {
+                    // 移动失败必须保留源文件，目标文件缺失时下面的删除会被跳过
+                    Log.Error(nameof(Migrations), e,
+                        "MoveAcceleratorCertificateFail, file: {file}", certFiles[i]);
+                }
+            }
+        }
+
+        for (int i = 0; i < certFiles.Length; i++)
+        {
+            // 目标文件不存在说明迁移失败，保留源文件以免证书丢失
+            if (!File.Exists(certNewFiles[i]))
+                continue;
+            try
+            {
+                File.Delete(certFiles[i]);
+            }
+            catch (Exception e)
+            {
+                Log.Error(nameof(Migrations), e,
+                    "DeleteAcceleratorCertificateFail, file: {file}", certFiles[i]);
+            }
         }
     }
 }

@@ -1,6 +1,9 @@
 using BD.WTTS.Settings;
 using BD.WTTS.Settings.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace BD.WTTS.UnitTest;
 
@@ -53,10 +56,10 @@ public sealed class CL05SettingsAndStartupTest
         {
             var settingsDirectory = directory.CreateSubdirectory("Settings");
             File.WriteAllText(
-                Path.Combine(settingsDirectory.FullName, GeneralSettings_.Name + ".json"),
+                Path.Combine(settingsDirectory.FullName, CL05FixtureSettings.Name + ".json"),
                 "{ this is not a valid settings document");
 
-            var isInvalid = ISettings<GeneralSettings_>.Load(
+            var isInvalid = ISettings<CL05FixtureSettings>.Load(
                 directoryExists: true,
                 out var @delegate,
                 out var options,
@@ -76,8 +79,8 @@ public sealed class CL05SettingsAndStartupTest
 
             Assert.Multiple(() =>
             {
-                Assert.That(provider.GetService<IOptionsMonitor<GeneralSettings_>>(), Is.SameAs(options));
-                Assert.That(provider.GetService<IOptions<GeneralSettings_>>(), Is.SameAs(options));
+                Assert.That(provider.GetService<IOptionsMonitor<CL05FixtureSettings>>(), Is.SameAs(options));
+                Assert.That(provider.GetService<IOptions<CL05FixtureSettings>>(), Is.SameAs(options));
                 Assert.That(options!.CurrentValue, Is.Not.Null);
                 Assert.That(Directory.GetFiles(settingsDirectory.FullName, "*.load.bak"), Is.Not.Empty);
             });
@@ -86,6 +89,30 @@ public sealed class CL05SettingsAndStartupTest
         {
             directory.Delete(true);
         }
+    }
+
+    /// <summary>
+    /// 仅用于测试的设置类型。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ISettings"/> 的 <c>cacheFilePaths</c> / <c>registrations</c> 按类型缓存且首次调用后
+    /// 忽略后续的 <c>appDataDirectory</c>，使用生产设置类型（如 <c>GeneralSettings_</c>）会把
+    /// 进程内后续对该类型的 <c>Load</c> / <c>TrySave</c> 指向已删除的临时目录，
+    /// 并让 <c>Load</c> 因 <c>Register</c> 已成功而提前返回 <see langword="default"/>。
+    /// 测试专用类型不会被其它测试或生产代码使用，因此不会污染其它 fixture。
+    /// </remarks>
+    sealed class CL05FixtureSettings : ISettings<CL05FixtureSettings>
+    {
+        public const string Name = nameof(CL05FixtureSettings);
+
+        static string ISettings.Name => Name;
+
+        static JsonSerializerContext ISettings.JsonSerializerContext => throw new NotSupportedException();
+
+        static JsonTypeInfo ISettings.JsonTypeInfo => throw new NotSupportedException();
+
+        static JsonTypeInfo<CL05FixtureSettings> ISettings<CL05FixtureSettings>.JsonTypeInfo
+            => throw new NotSupportedException();
     }
 
     sealed class FixtureSettings

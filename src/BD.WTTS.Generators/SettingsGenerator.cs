@@ -18,12 +18,21 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    static readonly DiagnosticDescriptor NonPartialContainingTypeDiagnostic = new(
+        id: "WTTSGEN002",
+        title: "Containing type of settings generation target must be partial",
+        messageFormat: "Containing type '{0}' of '{1}' must be declared partial, otherwise the generated declaration does not compile",
+        category: "BD.WTTS.Generators",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     sealed record TypeModel(
         string Name,
         string Accessibility,
         bool IsStatic,
         bool IsAbstract,
         bool IsSealed,
+        bool IsPartial,
         string Keyword,
         ImmutableArray<string> TypeParameters,
         ImmutableArray<string> TypeParameterConstraints);
@@ -39,9 +48,10 @@ public sealed class SettingsGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // record 也是类，必须一并匹配，否则带特性的 record 目标会被静默跳过
         var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
             AttributeGenerator.AttributeMetadataName,
-            predicate: static (node, _) => node is ClassDeclarationSyntax,
+            predicate: static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
             transform: static (ctx, _) => CreateModel(ctx))
             .Where(static m => m is not null);
 
@@ -53,6 +63,19 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             if (!model.IsPartial)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(NonPartialTypeDiagnostic, model.Location, model.Type.Name));
+                return;
+            }
+
+            // 外层类型不是 partial 时生成结果会触发 CS0260，改为给出诊断
+            foreach (var containingType in model.ContainingTypes)
+            {
+                if (containingType.IsPartial)
+                    continue;
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    NonPartialContainingTypeDiagnostic,
+                    model.Location,
+                    containingType.Name,
+                    model.Type.Name));
                 return;
             }
 
@@ -146,9 +169,26 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             symbol.IsStatic,
             symbol.IsAbstract,
             symbol.IsSealed,
+            IsPartialDeclaration(symbol),
             GetKeyword(symbol),
             typeParameters.ToImmutable(),
             constraints.ToImmutable());
+    }
+
+    /// <summary>
+    /// 类型是否声明为 partial，任一声明带 partial 修饰符即为 partial
+    /// </summary>
+    static bool IsPartialDeclaration(INamedTypeSymbol symbol)
+    {
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is TypeDeclarationSyntax declaration &&
+                declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     static string GetKeyword(INamedTypeSymbol symbol)
@@ -171,13 +211,13 @@ public sealed class SettingsGenerator : IIncrementalGenerator
 
     static TargetModel? CreateModel(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetNode is not ClassDeclarationSyntax classDecl ||
+        if (context.TargetNode is not TypeDeclarationSyntax typeDecl ||
             context.TargetSymbol is not INamedTypeSymbol symbol)
         {
             return null;
         }
 
-        var isPartial = classDecl.Modifiers.Any(SyntaxKind.PartialKeyword);
+        var isPartial = typeDecl.Modifiers.Any(SyntaxKind.PartialKeyword);
         var ns = symbol.ContainingNamespace.IsGlobalNamespace
             ? null
             : symbol.ContainingNamespace.ToDisplayString();
@@ -208,7 +248,7 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             hintName,
             ns,
             isPartial,
-            classDecl.Identifier.GetLocation(),
+            typeDecl.Identifier.GetLocation(),
             CreateTypeModel(symbol),
             containingTypes.ToImmutable(),
             members.ToImmutable());
