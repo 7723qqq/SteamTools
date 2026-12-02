@@ -984,29 +984,37 @@ public sealed partial class ProxyService
 
     public async void FixNetwork()
     {
-        await OnExitRestoreHosts();
+        try
+        {
+            await OnExitRestoreHosts();
 
 #if WINDOWS
-        {
-            await platformService.SetAsSystemProxyAsync(false);
-            await platformService.SetAsSystemPACProxyAsync(false);
-            await reverseProxyService.StopProxyAsync();
-            try
             {
-                Process.Start(new ProcessStartInfo
+                await platformService.SetAsSystemProxyAsync(false);
+                await platformService.SetAsSystemPACProxyAsync(false);
+                await reverseProxyService.StopProxyAsync();
+                try
                 {
-                    FileName = "cmd.exe",
-                    UseShellExecute = false,
-                    Arguments = "netsh winsock reset",
-                });
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        UseShellExecute = false,
+                        Arguments = "netsh winsock reset",
+                    });
+                }
+                catch
+                {
+                }
             }
-            catch
-            {
-            }
-        }
 #endif
 
-        Toast.Show(ToastIcon.Success, Strings.FixNetworkComplete);
+            Toast.Show(ToastIcon.Success, Strings.FixNetworkComplete);
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            ex.LogAndShowT(nameof(ProxyService));
+        }
     }
 
     public async Task<bool> RefreshIpv6Support()
@@ -1035,7 +1043,15 @@ public sealed partial class ProxyService
     {
         if (disposing)
         {
-            await ExitAsync().ConfigureAwait(false);
+            try
+            {
+                await ExitAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // async void 未捕获的异常会导致进程崩溃
+                Log.Error(nameof(ProxyService), ex, "Dispose fail.");
+            }
         }
     }
 

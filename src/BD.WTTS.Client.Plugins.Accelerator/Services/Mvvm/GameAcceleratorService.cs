@@ -749,83 +749,99 @@ public sealed partial class GameAcceleratorService
 
     public static async void UninstallAccelerator()
     {
-        var xunYouIsInstall = await Ioc.Get<IAcceleratorService>().XY_IsInstall();
-        if (xunYouIsInstall.HandleUI(out var isInstall))
+        try
         {
-            if (!isInstall)
+            var xunYouIsInstall = await Ioc.Get<IAcceleratorService>().XY_IsInstall();
+            if (xunYouIsInstall.HandleUI(out var isInstall))
             {
-                Toast.Show(ToastIcon.Info, Strings.L10nAccel_116);
-                return;
-            }
-            var uninstall = await Ioc.Get<IAcceleratorService>().XY_Uninstall();
-            if (uninstall.HandleUI(out var code))
-            {
-                if (code == 0)
+                if (!isInstall)
                 {
-                    Toast.Show(ToastIcon.Success, Strings.L10nAccel_117);
+                    Toast.Show(ToastIcon.Info, Strings.L10nAccel_116);
+                    return;
                 }
-                else
+                var uninstall = await Ioc.Get<IAcceleratorService>().XY_Uninstall();
+                if (uninstall.HandleUI(out var code))
                 {
-                    Toast.Show(ToastIcon.Error, Strings.L10nAccel_118);
+                    if (code == 0)
+                    {
+                        Toast.Show(ToastIcon.Success, Strings.L10nAccel_117);
+                    }
+                    else
+                    {
+                        Toast.Show(ToastIcon.Error, Strings.L10nAccel_118);
+                    }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(GameAcceleratorService), ex, "UninstallAccelerator fail.");
         }
     }
 
     public async void AcceleratorChangeArea(XunYouGameViewModel app)
     {
-        var gameInfo = XunYouSDK.GetGameInfo(app.Id);
-        if (gameInfo == null)
+        try
         {
-            Toast.Show(ToastIcon.Warning, Strings.L10nAccel_101);
-            return;
-        }
-
-        var vm = new GameInfoPageViewModel(new XunYouGameViewModel { Name = app.Name, GameInfo = gameInfo, SelectedArea = app.SelectedArea, SelectedServer = app.SelectedServer });
-        var result = await IWindowManager.Instance.ShowTaskDialogAsync(vm, string.Format(Strings.L10nAccel_102, app.Name), pageContent: new GameInfoPage(), isOkButton: false, disableScroll: true);
-        if (!result || vm.XunYouGame.SelectedArea == null)
-        {
-            return;
-        }
-
-        if (app.SelectedArea?.Id == vm.XunYouGame.SelectedArea?.Id && app.SelectedServer?.Id == vm.XunYouGame.SelectedServer?.Id)
-        {
-            // 切换区服选择不变时不重新加速
-            return;
-        }
-
-        app.GameInfo = gameInfo;
-        app.SelectedArea = vm.XunYouGame.SelectedArea;
-        app.SelectedServer = vm.XunYouGame.SelectedServer;
-
-        if (app.IsAccelerated)
-        {
-            //重新加速
-            var start = await Ioc.Get<IAcceleratorService>().XY_StartAccel(app.Id, app.SelectedArea?.Id ?? 0, app.SelectedServer?.Id ?? 0, app.SelectedArea?.Name);
-            if (start.HandleUI(out var startCode))
+            var gameInfo = XunYouSDK.GetGameInfo(app.Id);
+            if (gameInfo == null)
             {
-                if (startCode == 101)
+                Toast.Show(ToastIcon.Warning, Strings.L10nAccel_101);
+                return;
+            }
+
+            var vm = new GameInfoPageViewModel(new XunYouGameViewModel { Name = app.Name, GameInfo = gameInfo, SelectedArea = app.SelectedArea, SelectedServer = app.SelectedServer });
+            var result = await IWindowManager.Instance.ShowTaskDialogAsync(vm, string.Format(Strings.L10nAccel_102, app.Name), pageContent: new GameInfoPage(), isOkButton: false, disableScroll: true);
+            if (!result || vm.XunYouGame.SelectedArea == null)
+            {
+                return;
+            }
+
+            if (app.SelectedArea?.Id == vm.XunYouGame.SelectedArea?.Id && app.SelectedServer?.Id == vm.XunYouGame.SelectedServer?.Id)
+            {
+                // 切换区服选择不变时不重新加速
+                return;
+            }
+
+            app.GameInfo = gameInfo;
+            app.SelectedArea = vm.XunYouGame.SelectedArea;
+            app.SelectedServer = vm.XunYouGame.SelectedServer;
+
+            if (app.IsAccelerated)
+            {
+                //重新加速
+                var start = await Ioc.Get<IAcceleratorService>().XY_StartAccel(app.Id, app.SelectedArea?.Id ?? 0, app.SelectedServer?.Id ?? 0, app.SelectedArea?.Name);
+                if (start.HandleUI(out var startCode))
                 {
-                    app.IsAccelerating = true;
-                    app.IsAccelerated = false;
-                    app.AcceleratingProgress = 0;
-                    CurrentAcceleratorGame = app;
-                    Toast.Show(ToastIcon.Info, Strings.L10nAccel_103);
+                    if (startCode == 101)
+                    {
+                        app.IsAccelerating = true;
+                        app.IsAccelerated = false;
+                        app.AcceleratingProgress = 0;
+                        CurrentAcceleratorGame = app;
+                        Toast.Show(ToastIcon.Info, Strings.L10nAccel_103);
+                    }
+                    else
+                    {
+                        Toast.Show(ToastIcon.Error, Strings.L10nAccel_104);
+                        app.IsAccelerating = false;
+                    }
                 }
                 else
                 {
-                    Toast.Show(ToastIcon.Error, Strings.L10nAccel_104);
                     app.IsAccelerating = false;
                 }
             }
             else
             {
-                app.IsAccelerating = false;
+                await GameAccelerator(app);
             }
         }
-        else
+        catch (Exception ex)
         {
-            await GameAccelerator(app);
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(GameAcceleratorService), ex, "AcceleratorChangeArea fail.");
         }
     }
 
