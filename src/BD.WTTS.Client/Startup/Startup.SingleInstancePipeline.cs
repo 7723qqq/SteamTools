@@ -203,6 +203,8 @@ partial class Startup // 本应用程序单例管道
                 }
                 catch (OperationCanceledException)
                 {
+                    // Dispose 已取消，停止继续等待新的管道连接
+                    return;
                 }
                 catch (Exception ex)
                 {

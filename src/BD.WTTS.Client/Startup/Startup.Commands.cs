@@ -332,7 +332,7 @@ partial class Startup // 自定义控制台命令参数
             var ceri = parseResult.GetValue(linux_ceri);
             var cerd = parseResult.GetValue(linux_cerd);
 
-            if (string.IsNullOrWhiteSpace(ceri) || string.IsNullOrWhiteSpace(ceri))
+            if (string.IsNullOrWhiteSpace(ceri) && string.IsNullOrWhiteSpace(cerd))
                 return (int)CommandExitCode.HttpStatusBadRequest;
             if (!string.IsNullOrWhiteSpace(ceri))
             {
