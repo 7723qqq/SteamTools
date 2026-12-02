@@ -1,0 +1,8 @@
+<Project>
+  <ItemGroup>
+    <!-- AS13: ASF IPC 响应状态码映射，只依赖 System.Net 与 BD.Common 的 ApiRspCode，可独立链接进测试程序集 -->
+    <Compile Include="..\BD.WTTS.Client.Plugins.ArchiSteamFarmPlus\Services.Implementation\ArchiSteamFarmApiRspHelper.cs">
+      <LinkBase>Services.Implementation</LinkBase>
+    </Compile>
+  </ItemGroup>
+</Project>

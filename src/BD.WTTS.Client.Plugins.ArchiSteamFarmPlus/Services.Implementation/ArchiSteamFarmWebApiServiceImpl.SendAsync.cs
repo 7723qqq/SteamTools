@@ -57,36 +57,55 @@ partial class ArchiSteamFarmWebApiServiceImpl // SendAsync(HttpClient)
                 }
             }
 
-            using var rsp = await client.SendAsync(req, cancellationToken);
+            HttpResponseMessage rsp;
             try
             {
-                var typeResponseBody = typeof(TResponseBody);
-                var isVoidResponseBody = typeResponseBody == typeVoid;
-                GenericResponse? result = isVoidResponseBody
-                    ? await DeserializeAsync<GenericResponse>(rsp.Content, cancellationToken)
-                    : await DeserializeAsync<GenericResponse<TResponseBody?>>(rsp.Content, cancellationToken);
-                if (result is GenericResponse resultGR)
-                {
-                    var code = resultGR.Success ? ApiRspCode.OK : (ApiRspCode)rsp.StatusCode;
-                    var msg = resultGR.Message;
-                    var content = resultGR is GenericResponse<TResponseBody?> resultGRT ? resultGRT.Result : default;
-                    return ApiRspHelper.Code<TResponseBody?>(
-                        code,
-                        msg,
-                        content);
-                }
-                else
-                {
-                    return ApiRspHelper.Code<TResponseBody?>(ApiRspCode.NoResponseContent);
-                }
+                rsp = await client.SendAsync(req, cancellationToken);
             }
             catch (Exception ex)
             {
+                // ASF 进程未就绪或已退出时 IPC 连接会被拒绝，不能让异常逃逸到调用方，
+                // 否则绑定在命令上的 async void 会把进程带崩
+                var code = cancellationToken.IsCancellationRequested ? ApiRspCode.Canceled : ApiRspCode.ClientException;
                 return ApiRspHelper.Code<TResponseBody?>(
-                    ApiRspCode.ClientException,
-                    "Serialize response fail",
+                    code,
+                    ex.Message,
                     default,
                     ex);
+            }
+
+            using (rsp)
+            {
+                try
+                {
+                    var typeResponseBody = typeof(TResponseBody);
+                    var isVoidResponseBody = typeResponseBody == typeVoid;
+                    GenericResponse? result = isVoidResponseBody
+                        ? await DeserializeAsync<GenericResponse>(rsp.Content, cancellationToken)
+                        : await DeserializeAsync<GenericResponse<TResponseBody?>>(rsp.Content, cancellationToken);
+                    if (result is GenericResponse resultGR)
+                    {
+                        var code = ArchiSteamFarmApiRspHelper.GetApiRspCode(resultGR.Success, rsp.StatusCode);
+                        var msg = resultGR.Message;
+                        var content = resultGR is GenericResponse<TResponseBody?> resultGRT ? resultGRT.Result : default;
+                        return ApiRspHelper.Code<TResponseBody?>(
+                            code,
+                            msg,
+                            content);
+                    }
+                    else
+                    {
+                        return ApiRspHelper.Code<TResponseBody?>(ApiRspCode.NoResponseContent);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    return ApiRspHelper.Code<TResponseBody?>(
+                        ApiRspCode.ClientException,
+                        "Serialize response fail",
+                        default,
+                        ex);
+                }
             }
         }
     }

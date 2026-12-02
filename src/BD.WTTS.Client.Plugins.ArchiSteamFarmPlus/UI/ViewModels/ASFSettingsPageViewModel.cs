@@ -47,5 +47,16 @@ public partial class ASFSettingsPageViewModel : ViewModelBase
         await FilePicker2.PickAsync(ASFService.Current.ImportGlobalFiles, fileTypes);
     }
 
-    public async void SetEncryptionKey_Click() => await asfService.SetEncryptionKeyAsync();
+    public async void SetEncryptionKey_Click()
+    {
+        try
+        {
+            await asfService.SetEncryptionKeyAsync();
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
+        }
+    }
 }

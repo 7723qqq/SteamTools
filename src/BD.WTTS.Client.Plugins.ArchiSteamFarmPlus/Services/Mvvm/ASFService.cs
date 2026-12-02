@@ -140,7 +140,15 @@ public sealed class ASFService : ReactiveObject
 
     public async void RefreshConfig()
     {
-        GlobalConfig = await archiSteamFarmService.GetGlobalConfig();
+        try
+        {
+            GlobalConfig = await archiSteamFarmService.GetGlobalConfig();
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            Log.Error(nameof(ASFService), ex, nameof(RefreshConfig));
+        }
     }
 
     public void OpenFolder(string tag)
@@ -164,47 +172,55 @@ public sealed class ASFService : ReactiveObject
 
     async void OpenBrowserCore(ActionItem tag)
     {
-        var url = tag switch
+        try
         {
-            ActionItem.Repo => "https://github.com/JustArchiNET/ArchiSteamFarm",
-            ActionItem.Wiki => "https://github.com/JustArchiNET/ArchiSteamFarm/wiki/Home-zh-CN",
-            ActionItem.ConfigGenerator => "https://justarchinet.github.io/ASF-WebConfigGenerator",
-            _ => string.Empty,
-        };
-
-        if (url != string.Empty)
-        {
-            await Browser2.OpenAsync(url, BrowserLaunchMode.External);
-            return;
-        }
-
-        url = tag switch
-        {
-            ActionItem.WebConfig => IPCUrl + "/asf-config",
-            ActionItem.WebAddBot => IPCUrl + "/bot/new",
-            _ => IPCUrl,
-        };
-
-        if (string.IsNullOrEmpty(IPCUrl) || !Uri.TryCreate(url, UriKind.Absolute, out _))
-        {
-            string? ipc_error = null;
-            if (!ASFService.Current.IsASFRuning)
+            var url = tag switch
             {
-                ipc_error = BDStrings.ASF_RequirRunASF;
-            }
-            else if (!ASF.IsReady)
+                ActionItem.Repo => "https://github.com/JustArchiNET/ArchiSteamFarm",
+                ActionItem.Wiki => "https://github.com/JustArchiNET/ArchiSteamFarm/wiki/Home-zh-CN",
+                ActionItem.ConfigGenerator => "https://justarchinet.github.io/ASF-WebConfigGenerator",
+                _ => string.Empty,
+            };
+
+            if (url != string.Empty)
             {
-                // IPC 未启动前无法获取正确的端口号，会导致拼接的 URL 值不正确
-                ipc_error = BDStrings.ASF_IPCIsReadyFalse;
-            }
-            if (ipc_error != null)
-            {
-                Toast.Show(ToastIcon.Error, ipc_error);
+                await Browser2.OpenAsync(url, BrowserLaunchMode.External);
                 return;
             }
-        }
 
-        await Browser2.OpenAsync(url, BrowserLaunchMode.External);
+            url = tag switch
+            {
+                ActionItem.WebConfig => IPCUrl + "/asf-config",
+                ActionItem.WebAddBot => IPCUrl + "/bot/new",
+                _ => IPCUrl,
+            };
+
+            if (string.IsNullOrEmpty(IPCUrl) || !Uri.TryCreate(url, UriKind.Absolute, out _))
+            {
+                string? ipc_error = null;
+                if (!ASFService.Current.IsASFRuning)
+                {
+                    ipc_error = BDStrings.ASF_RequirRunASF;
+                }
+                else if (!ASF.IsReady)
+                {
+                    // IPC 未启动前无法获取正确的端口号，会导致拼接的 URL 值不正确
+                    ipc_error = BDStrings.ASF_IPCIsReadyFalse;
+                }
+                if (ipc_error != null)
+                {
+                    Toast.Show(ToastIcon.Error, ipc_error);
+                    return;
+                }
+            }
+
+            await Browser2.OpenAsync(url, BrowserLaunchMode.External);
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            Log.Error(nameof(ASFService), ex, nameof(OpenBrowserCore));
+        }
     }
 
     public void OpenBrowser(string? tag)
