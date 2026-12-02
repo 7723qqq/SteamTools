@@ -68,29 +68,40 @@ public sealed partial class MainWindow : ReactiveAppWindow<MainWindowViewModel>
     protected override async void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (Steamworks.SteamClient.IsValid)
+        try
         {
-            Steamworks.SteamFriends.SetRichPresence("steam_display", "#Status_AtMainMenu");
-        }
-        if (AppSplashScreen.IsInitialized)
-        {
-            SetStartDefaultPageName();
-        }
-        if (lastOpenedTime == default ||
-            (DateTime.Now - lastOpenedTime) > TimeSpan.FromMinutes(30))
-        {
-            lastOpenedTime = DateTime.Now;
-            await IViewModelManager.Instance.Get<HomePageViewModel>().GetServerContent();
-            await AdvertiseService.Current.RefrshAdvertiseAsync();
-            await NoticeService.Current.GetNewsAsync();
-        }
-        try // 在主窗口显示时调用此函数检查是否需要显示新版本通知窗口
-        {
+            if (Steamworks.SteamClient.IsValid)
+            {
+                Steamworks.SteamFriends.SetRichPresence("steam_display", "#Status_AtMainMenu");
+            }
+            if (AppSplashScreen.IsInitialized)
+            {
+                SetStartDefaultPageName();
+            }
+            if (lastOpenedTime == default ||
+                (DateTime.Now - lastOpenedTime) > TimeSpan.FromMinutes(30))
+            {
+                var isFirstOpen = lastOpenedTime == default;
+                lastOpenedTime = DateTime.Now;
+                var homeTask = IViewModelManager.Instance.Get<HomePageViewModel>().GetServerContent();
+                if (isFirstOpen && AppSplashScreen.IsInitialized)
+                {
+                    await homeTask;
+                }
+                else
+                {
+                    await Task.WhenAll(
+                        homeTask,
+                        AdvertiseService.Current.RefrshAdvertiseAsync(),
+                        NoticeService.Current.GetNewsAsync());
+                }
+            }
+            // 在主窗口显示时调用此函数检查是否需要显示新版本通知窗口
             Ioc.Get_Nullable<IAppUpdateService>()?.OnMainOpenTryShowNewVersionWindow();
         }
-        catch
+        catch (Exception ex)
         {
-
+            Log.Error(nameof(MainWindow), ex, nameof(OnOpened));
         }
     }
 }

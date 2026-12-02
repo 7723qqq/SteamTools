@@ -185,7 +185,7 @@ public sealed class ASFService : ReactiveObject
             _ => IPCUrl,
         };
 
-        if (string.IsNullOrEmpty(IPCUrl) && !Uri.TryCreate(IPCUrl, UriKind.Absolute, out _))
+        if (string.IsNullOrEmpty(IPCUrl) || !Uri.TryCreate(url, UriKind.Absolute, out _))
         {
             string? ipc_error = null;
             if (!ASFService.Current.IsASFRuning)
@@ -315,14 +315,22 @@ public sealed class ASFService : ReactiveObject
         }, fileTypes);
     }
 
+    static readonly HttpClient sharedGitHubHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    });
+
     public async void DownloadASFAsync(string variant = "win-x64", IProgress<float>? progress = null, CancellationToken cancellationToken = default)
     {
         try
         {
             var assetName = $"{nameof(ASF)}-{variant}.zip";
-            using var httpClient = new HttpClient();
-            httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", IHttpPlatformHelperService.Instance.UserAgent);
-            using var latestReleaseStream = await httpClient.GetStreamAsync("https://api.github.com/repos/JustArchiNET/ArchiSteamFarm/releases/latest", cancellationToken);
+            using var releaseRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/JustArchiNET/ArchiSteamFarm/releases/latest");
+            releaseRequest.Headers.TryAddWithoutValidation("User-Agent", IHttpPlatformHelperService.Instance.UserAgent);
+            using var releaseResponse = await sharedGitHubHttpClient.SendAsync(releaseRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            releaseResponse.EnsureSuccessStatusCode();
+            using var latestReleaseStream = await releaseResponse.Content.ReadAsStreamAsync(cancellationToken);
             using var element = await JsonDocument.ParseAsync(latestReleaseStream, cancellationToken: cancellationToken);
             if (element.RootElement.TryGetProperty("assets", out var assets) &&
                 assets.EnumerateArray().FirstOrDefault(s => s.GetProperty("name").ValueEquals(assetName))
@@ -333,8 +341,10 @@ public sealed class ASFService : ReactiveObject
                 var downloadSavingDir = Path.GetDirectoryName(downloadSavingPath)!;
                 Directory.CreateDirectory(downloadSavingDir);
 
-                var message = new HttpRequestMessage(HttpMethod.Get, downloadUrl.GetString());
-                var result = await httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                using var message = new HttpRequestMessage(HttpMethod.Get, downloadUrl.GetString());
+                message.Headers.TryAddWithoutValidation("User-Agent", IHttpPlatformHelperService.Instance.UserAgent);
+                using var result = await sharedGitHubHttpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                result.EnsureSuccessStatusCode();
                 using var contentStream = await result.Content.ReadAsStreamAsync(cancellationToken);
 
                 byte batch = 0;

@@ -5,23 +5,44 @@ namespace BD.WTTS.Models;
 
 sealed class ReverseProxyConfig : IReverseProxyConfig
 {
+    const int MaxDomainCacheEntries = 4096;
+    const int MaxScriptHostCacheEntries = 4096;
+    const int MaxScriptConfigCacheEntries = 4096;
+
     readonly SortedDictionary<DomainPattern, IDomainConfig> domainConfigs;
-    readonly ICollection<KeyValuePair<DomainPattern, IScriptConfig>> scriptConfigs;
+    readonly bool hasPathPattern;
+    readonly ScriptConfigEntry[] scriptConfigs;
+    readonly ScriptHostMatcher[]? scriptHostMatchers;
     readonly ConcurrentDictionary<string, IDomainConfig?> domainConfigCache;
+    readonly ConcurrentDictionary<string, bool> scriptHostMatchCache;
+    readonly ConcurrentDictionary<string, IScriptConfig[]?> scriptConfigCache;
     readonly YarpReverseProxyServiceImpl reverseProxyService;
     // Populated before the host starts; requests only read this snapshot.
     readonly Dictionary<int, string> scriptsContent;
+
+    readonly record struct ScriptHostMatcher(bool AlwaysMatch, Regex? HostRegex);
+    readonly record struct ScriptConfigEntry(DomainPattern MatchPattern, DomainPattern? ExcludePattern, IScriptConfig Config);
+
+    internal bool HasPathPattern => hasPathPattern;
+    internal bool HasScripts => reverseProxyService.IsEnableScript && scriptConfigs.Length > 0;
 
     public ReverseProxyConfig(YarpReverseProxyServiceImpl reverseProxyService)
     {
         this.reverseProxyService = reverseProxyService;
         domainConfigs = new();
         scriptsContent = new();
-        scriptConfigs = new List<KeyValuePair<DomainPattern, IScriptConfig>>();
         AddDomainConfigs(domainConfigs, reverseProxyService.ProxyDomains);
-        AddScriptConfigs(scriptConfigs, reverseProxyService.Scripts);
-        LoadScriptContent(scriptsContent, reverseProxyService.Scripts);
-        domainConfigCache = new();
+        hasPathPattern = domainConfigs.Keys.Any(static k =>
+        {
+            var raw = k.ToString();
+            return raw.StartsWith('/') && raw.AsSpan(1).Contains('/');
+        });
+        scriptConfigs = BuildScriptConfigs(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
+        scriptHostMatchers = BuildScriptHostMatchers(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
+        LoadScriptContent(scriptsContent, reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
+        domainConfigCache = new(StringComparer.OrdinalIgnoreCase);
+        scriptHostMatchCache = new(StringComparer.OrdinalIgnoreCase);
+        scriptConfigCache = new(StringComparer.OrdinalIgnoreCase);
     }
 
     YarpReverseProxyServiceImpl IReverseProxyConfig.Service => reverseProxyService;
@@ -59,9 +80,9 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         }
     }
 
-    static void LoadScriptContent(Dictionary<int, string> dict, IEnumerable<ScriptIPCDTO>? scripts)
+    static void LoadScriptContent(Dictionary<int, string> dict, bool isEnableScript, IEnumerable<ScriptIPCDTO>? scripts)
     {
-        if (IReverseProxyService.Constants.Instance.IsEnableScript && scripts != null)
+        if (isEnableScript && scripts != null)
         {
             foreach (var item in scripts)
             {
@@ -79,6 +100,11 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     static bool LoadScriptFille(string cachePath, out string? content)
     {
+        if (string.IsNullOrEmpty(cachePath))
+        {
+            content = null;
+            return false;
+        }
         var cacheFilePath = Path.Combine(IOPath.CacheDirectory, cachePath);
         if (File.Exists(cacheFilePath))
         {
@@ -89,30 +115,28 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         return false;
     }
 
-    static void AddScriptConfigs(ICollection<KeyValuePair<DomainPattern, IScriptConfig>> dict,
-    IEnumerable<ScriptIPCDTO>? scripts)
+    static ScriptConfigEntry[] BuildScriptConfigs(bool isEnableScript, IEnumerable<ScriptIPCDTO>? scripts)
     {
-        if (IReverseProxyService.Constants.Instance.IsEnableScript && scripts != null)
+        if (!isEnableScript || scripts == null)
+            return Array.Empty<ScriptConfigEntry>();
+
+        var list = new List<ScriptConfigEntry>();
+        foreach (var item in scripts)
         {
-            foreach (var item in scripts)
-            {
-                var domainNames = string.Join(DomainPattern.GeneralSeparator, item.MatchDomainNamesArray.Select(GetDomainPatternString));
-                //if (item.ExcludeDomainNamesArray.Any_Nullable())
-                //{
-                //    var domainNames2 = string.Join(DomainPattern.GeneralSeparator, item.ExcludeDomainNamesArray.Select(GetDomainPatternString));
-                //}
+            var domainNames = string.Join(DomainPattern.GeneralSeparator, item.MatchDomainNamesArray.Select(GetDomainPatternString));
+            var matchPattern = new DomainPattern(domainNames) { Order = item.Order };
+            var excludePattern = ((IScriptConfig)item).ExcludeDomainPattern;
+            list.Add(new ScriptConfigEntry(matchPattern, excludePattern, item));
+        }
+        return list.ToArray();
 
-                dict.Add(new KeyValuePair<DomainPattern, IScriptConfig>(new DomainPattern(domainNames) { Order = item.Order }, item));
-            }
-
-            static string GetDomainPatternString(string s)
+        static string GetDomainPatternString(string s)
+        {
+            if (s.IndexOf("/") != 0)
             {
-                if (s.IndexOf("/") != 0)
-                {
-                    return "/^" + Regex.Escape(s).Replace("\\*", ".*").Replace("\\?", ".") + "$";
-                }
-                return s;
+                return "/^" + Regex.Escape(s).Replace("\\*", ".*").Replace("\\?", ".") + "$";
             }
+            return s;
         }
     }
 
@@ -149,50 +173,218 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     //    return result;
     //}
 
-    public bool TryGetDomainConfig(string url, [MaybeNullWhen(false)] out IDomainConfig value)
+    static ScriptHostMatcher[]? BuildScriptHostMatchers(bool isEnableScript, IEnumerable<ScriptIPCDTO>? scripts)
     {
-        //value = domainConfigCache.GetOrAdd(domain.Host, GetDomainConfig);
+        if (!isEnableScript || scripts == null)
+            return null;
 
-        var uri = new UriBuilder(url).Uri;
+        var list = new List<ScriptHostMatcher>();
+        foreach (var script in scripts)
+        {
+            foreach (var pattern in script.MatchDomainNamesArray)
+            {
+                var schemeEnd = pattern.IndexOf("://", StringComparison.Ordinal);
+                if (pattern.StartsWith('/') || schemeEnd < 0)
+                {
+                    list.Add(new ScriptHostMatcher(true, null));
+                    return list.ToArray();
+                }
 
-        domainConfigCache.TryGetValue(uri.Host, out value);
-        if (value != null)
-            return true;
+                var afterScheme = pattern.AsSpan(schemeEnd + 3);
+                var slashIndex = afterScheme.IndexOf('/');
+                var authority = slashIndex >= 0 ? afterScheme[..slashIndex] : afterScheme;
+                if (authority.Contains(':') || authority.Contains('?') || authority.Contains('#'))
+                {
+                    list.Add(new ScriptHostMatcher(true, null));
+                    return list.ToArray();
+                }
 
-        value = GetDomainConfig(url);
-        if (value == null)
+                var hostPattern = "^" + Regex.Escape(authority.ToString()).Replace("\\*", ".*") + "$";
+                list.Add(new ScriptHostMatcher(false, new Regex(hostPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled)));
+            }
+        }
+        return list.Count > 0 ? list.ToArray() : null;
+    }
+
+    internal bool IsScriptHostMatch(string host)
+    {
+        if (!reverseProxyService.IsEnableScript || scriptHostMatchers == null)
             return false;
 
-        domainConfigCache.TryAdd(uri.Host, value);
-        return true;
+        if (scriptHostMatchCache.TryGetValue(host, out var cached))
+            return cached;
 
-        IDomainConfig? GetDomainConfig(string url)
+        var matched = false;
+        foreach (var matcher in scriptHostMatchers)
         {
-            foreach (var item in domainConfigs)
-                if (item.Key.IsMatch(url))
-                    return item.Value;
-            return null;
+            if (matcher.AlwaysMatch || matcher.HostRegex!.IsMatch(host))
+            {
+                matched = true;
+                break;
+            }
         }
+
+        if (scriptHostMatchCache.Count >= MaxScriptHostCacheEntries)
+        {
+            var removed = 0;
+            foreach (var pair in scriptHostMatchCache)
+            {
+                if (scriptHostMatchCache.TryRemove(pair) && ++removed >= 256)
+                    break;
+            }
+        }
+        scriptHostMatchCache.TryAdd(host, matched);
+        return matched;
+    }
+
+    static string ExtractHostFast(string url)
+    {
+        var span = url.AsSpan();
+        var schemeIndex = span.IndexOf("://", StringComparison.Ordinal);
+        if (schemeIndex >= 0)
+            span = span[(schemeIndex + 3)..];
+
+        var pathEnd = span.IndexOfAny('/', '?', '#');
+        if (pathEnd >= 0)
+            span = span[..pathEnd];
+
+        if (span.Length > 0 && span[0] == '[')
+        {
+            var closeBracket = span.IndexOf(']');
+            if (closeBracket > 0)
+                return span.Length == url.Length ? url : span[..(closeBracket + 1)].ToString();
+        }
+        else
+        {
+            var colonIndex = span.IndexOf(':');
+            if (colonIndex >= 0)
+                span = span[..colonIndex];
+        }
+
+        return span.Length == url.Length ? url : span.ToString();
+    }
+
+    internal bool TryGetDomainConfigByHost(string host, [MaybeNullWhen(false)] out IDomainConfig value)
+    {
+        if (domainConfigCache.TryGetValue(host, out value))
+            return value != null;
+
+        value = LookupDomainConfig(host);
+        CacheDomainConfig(host, value);
+        return value != null;
+    }
+
+    public bool TryGetDomainConfig(string url, [MaybeNullWhen(false)] out IDomainConfig value)
+    {
+        var cacheKey = hasPathPattern ? url : ExtractHostFast(url);
+
+        if (domainConfigCache.TryGetValue(cacheKey, out value))
+            return value != null;
+
+        value = LookupDomainConfig(url);
+        CacheDomainConfig(cacheKey, value);
+        return value != null;
+    }
+
+    IDomainConfig? LookupDomainConfig(string target)
+    {
+        foreach (var item in domainConfigs)
+            if (item.Key.IsMatch(target))
+                return item.Value;
+        return null;
+    }
+
+    void CacheDomainConfig(string cacheKey, IDomainConfig? value)
+    {
+        if (domainConfigCache.Count >= MaxDomainCacheEntries)
+        {
+            var removed = 0;
+            foreach (var pair in domainConfigCache)
+            {
+                if (domainConfigCache.TryRemove(pair) && ++removed >= 256)
+                    break;
+            }
+        }
+        domainConfigCache.TryAdd(cacheKey, value);
     }
 
     public bool TryGetScriptConfig(string domain, [MaybeNullWhen(false)] out IEnumerable<IScriptConfig> value)
     {
-        if (!IReverseProxyService.Constants.Instance.IsEnableScript)
+        if (!reverseProxyService.IsEnableScript || scriptConfigs.Length == 0)
         {
             value = null;
             return false;
         }
 
-        value = scriptConfigs.Where(item => item.Key.IsMatch(domain))
-                    .Where(item => item.Value.ExcludeDomainPattern?.IsMatch(domain) != true)
-                    .Select(item => item.Value);
+        if (scriptConfigCache.TryGetValue(domain, out var cached))
+        {
+            value = cached;
+            return cached != null;
+        }
 
-        return value.Any_Nullable();
+        var host = ExtractHostFast(domain);
+        return TryGetScriptConfigCore(host, domain, out value);
+    }
+
+    internal bool TryGetScriptConfig(string host, string url, [MaybeNullWhen(false)] out IEnumerable<IScriptConfig> value)
+    {
+        if (!reverseProxyService.IsEnableScript || scriptConfigs.Length == 0)
+        {
+            value = null;
+            return false;
+        }
+
+        if (scriptConfigCache.TryGetValue(url, out var cached))
+        {
+            value = cached;
+            return cached != null;
+        }
+
+        return TryGetScriptConfigCore(host, url, out value);
+    }
+
+    bool TryGetScriptConfigCore(string host, string url, [MaybeNullWhen(false)] out IEnumerable<IScriptConfig> value)
+    {
+        if (!IsScriptHostMatch(host))
+        {
+            CacheScriptConfig(url, null);
+            value = null;
+            return false;
+        }
+
+        List<IScriptConfig>? matched = null;
+        foreach (var item in scriptConfigs)
+        {
+            if (item.MatchPattern.IsMatch(url) && item.ExcludePattern?.IsMatch(url) != true)
+            {
+                matched ??= new List<IScriptConfig>(4);
+                matched.Add(item.Config);
+            }
+        }
+
+        var array = matched?.ToArray();
+        CacheScriptConfig(url, array);
+        value = array;
+        return array != null;
+    }
+
+    void CacheScriptConfig(string url, IScriptConfig[]? value)
+    {
+        if (scriptConfigCache.Count >= MaxScriptConfigCacheEntries)
+        {
+            var removed = 0;
+            foreach (var pair in scriptConfigCache)
+            {
+                if (scriptConfigCache.TryRemove(pair) && ++removed >= 256)
+                    break;
+            }
+        }
+        scriptConfigCache.TryAdd(url, value);
     }
 
     public bool TryGetScriptContent(int lid, out string? content)
     {
-        if (!IReverseProxyService.Constants.Instance.IsEnableScript)
+        if (!reverseProxyService.IsEnableScript)
         {
             content = null;
             return false;

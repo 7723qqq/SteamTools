@@ -82,6 +82,10 @@ namespace BD.WTTS.UI.Views.Controls
 
         private DispatcherTimer? _timer;
         private bool _isAttached;
+        private ObservableCollection<KeyValuePair<int, string>>? _swipers;
+        private int _lastActiveSwiperIndex = -1;
+        private IDisposable? _itemCountSubscription;
+        private IDisposable? _selectedIndexSubscription;
 
         public CarouselBanner()
         {
@@ -92,19 +96,17 @@ namespace BD.WTTS.UI.Views.Controls
             //CarouselControl[!Carousel.Items] = this[!Items];
             CarouselControl[!Carousel.ItemsSourceProperty] = this[!ItemsSourceProperty];
             CarouselControl[!Carousel.ItemTemplateProperty] = this[!ItemTemplateProperty];
-
-            CarouselControl.GetObservable(Carousel.ItemCountProperty)
-                    .Subscribe(_ => SwipersLoad());
-
-            CarouselControl.GetObservable(Carousel.SelectedIndexProperty)
-                    .Subscribe(_ => SwipersLoad());
-
         }
 
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
             _isAttached = true;
+            _itemCountSubscription ??= CarouselControl.GetObservable(Carousel.ItemCountProperty)
+                .Subscribe(_ => SwipersLoad());
+            _selectedIndexSubscription ??= CarouselControl.GetObservable(Carousel.SelectedIndexProperty)
+                .Subscribe(_ => SwipersLoad());
+            SwipersLoad();
             UpdateTimer();
         }
 
@@ -112,6 +114,10 @@ namespace BD.WTTS.UI.Views.Controls
         {
             _isAttached = false;
             StopTimer();
+            _itemCountSubscription?.Dispose();
+            _itemCountSubscription = null;
+            _selectedIndexSubscription?.Dispose();
+            _selectedIndexSubscription = null;
             base.OnDetachedFromVisualTree(e);
         }
 
@@ -125,7 +131,7 @@ namespace BD.WTTS.UI.Views.Controls
         private void UpdateTimer()
         {
             StopTimer();
-            if (!_isAttached || !AutoScroll || AutoScrollInterval == -1)
+            if (!_isAttached || !AutoScroll || AutoScrollInterval <= 0)
                 return;
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AutoScrollInterval) };
@@ -147,8 +153,11 @@ namespace BD.WTTS.UI.Views.Controls
         {
             if (sender != _timer || !_isAttached || !AutoScroll)
                 return;
-            if (AutoScrollInterval == 0)
+            if (AutoScrollInterval <= 0)
+            {
                 StopTimer();
+                return;
+            }
             if (!IsPointerOver)
                 SwiperNext();
         }
@@ -163,28 +172,42 @@ namespace BD.WTTS.UI.Views.Controls
 
         private void SwipersLoad()
         {
-            if (CarouselControl.ItemCount <= 0)
+            var itemCount = CarouselControl.ItemCount;
+            if (itemCount <= 0)
             {
                 Swiper.ItemsSource = null;
+                _swipers = null;
+                _lastActiveSwiperIndex = -1;
                 return;
             }
-            if (CarouselControl.ItemCount == 1)
+            if (itemCount == 1)
             {
                 Left.IsVisible = Right.IsVisible = Swiper.IsVisible = false;
                 return;
             }
-            else
-            {
-                Left.IsVisible = Right.IsVisible = Swiper.IsVisible = true;
-                var arr = new Dictionary<int, string>();
-                for (var i = 0; i < CarouselControl.ItemCount; i++)
-                {
-                    arr.Add(i, "#ADADAD");
-                }
-                var index = CarouselControl.SelectedIndex < 0 ? 0 : CarouselControl.SelectedIndex;
-                arr[index] = "#FFFFFF";
 
-                Swiper.ItemsSource = arr;
+            Left.IsVisible = Right.IsVisible = Swiper.IsVisible = true;
+            var index = CarouselControl.SelectedIndex < 0 ? 0 : Math.Min(CarouselControl.SelectedIndex, itemCount - 1);
+
+            if (_swipers == null || _swipers.Count != itemCount)
+            {
+                var swipers = new ObservableCollection<KeyValuePair<int, string>>();
+                for (var i = 0; i < itemCount; i++)
+                {
+                    swipers.Add(new KeyValuePair<int, string>(i, i == index ? "#FFFFFF" : "#ADADAD"));
+                }
+                _swipers = swipers;
+                _lastActiveSwiperIndex = index;
+                Swiper.ItemsSource = swipers;
+            }
+            else if (_lastActiveSwiperIndex != index)
+            {
+                if ((uint)_lastActiveSwiperIndex < (uint)_swipers.Count)
+                    _swipers[_lastActiveSwiperIndex] = new KeyValuePair<int, string>(_lastActiveSwiperIndex, "#ADADAD");
+                _swipers[index] = new KeyValuePair<int, string>(index, "#FFFFFF");
+                _lastActiveSwiperIndex = index;
+                if (!ReferenceEquals(Swiper.ItemsSource, _swipers))
+                    Swiper.ItemsSource = _swipers;
             }
         }
 

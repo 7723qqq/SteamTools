@@ -216,7 +216,42 @@ public interface IAppUpdateService
                 """u8);
         stream.Flush();
     }
+#endif
 
+    internal static byte[] ComputeUpdatePackageSha384(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA384);
+            var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
+            Array.Sort(files, StringComparer.Ordinal);
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
+            try
+            {
+                foreach (var file in files)
+                {
+                    var relative = Path.GetRelativePath(path, file).Replace('\\', '/');
+                    var pathBytes = Encoding.UTF8.GetBytes(relative);
+                    hasher.AppendData(pathBytes);
+                    using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    int read;
+                    while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        hasher.AppendData(buffer, 0, read);
+                    }
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
+            return hasher.GetHashAndReset();
+        }
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return SHA384.HashData(stream);
+    }
+
+#if WINDOWS
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static void OverwriteUpgrade()
     {
@@ -226,11 +261,7 @@ public interface IAppUpdateService
             UpdatePackageInfo.SHA384.Length != Hashs.String.Lengths.SHA384)
             return;
 
-        byte[]? sha384Data = null;
-        using (var stream = new FileStream(UpdatePackageInfo.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        {
-            sha384Data = SHA384.HashData(stream);
-        }
+        var sha384Data = ComputeUpdatePackageSha384(UpdatePackageInfo.Path);
         if (!sha384Data.SequenceEqual(UpdatePackageInfo.SHA384))
             return;
 

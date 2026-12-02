@@ -6,6 +6,8 @@ namespace BD.WTTS.Services;
 
 public sealed partial class UserService : ReactiveObject
 {
+    const string TAG = nameof(UserService);
+
     static readonly Lazy<UserService> mCurrent = new(() => new(), LazyThreadSafetyMode.ExecutionAndPublication);
 
     public static UserService Current => mCurrent.Value;
@@ -43,18 +45,18 @@ public sealed partial class UserService : ReactiveObject
 
     public async void ShowWindow()
     {
-        var cUser = await userManager.GetCurrentUserAsync();
-        if (cUser.HasValue()) return;
+        try
+        {
+            var cUser = await userManager.GetCurrentUserAsync();
+            if (cUser.HasValue()) return;
 
-        //if (Random2.Next(2) == 1)
-        //{
-        var vm = new LoginOrRegisterWindowViewModel();
-        await windowManager.ShowTaskDialogAsync(vm, vm.Title, isOkButton: false);
-        //}
-        //else
-        //{
-        //    INavigationService.Instance.Navigate(typeof(LoginOrRegisterWindowViewModel), NavigationTransitionEffect.DrillIn);
-        //}
+            var vm = new LoginOrRegisterWindowViewModel();
+            await windowManager.ShowTaskDialogAsync(vm, vm.Title, isOkButton: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(ShowWindow));
+        }
     }
 
     public void NavigateUserCenterPage()
@@ -88,11 +90,18 @@ public sealed partial class UserService : ReactiveObject
 
     public async void SignOut()
     {
-        if (!IsAuthenticated) return;
-        var r = await MessageBox.ShowAsync(AppResources.User_SignOutTip, button: MessageBox.Button.OKCancel);
-        if (r == MessageBox.Result.OK)
+        try
         {
-            await SignOutAsync(csc.Manage.SignOut);
+            if (!IsAuthenticated) return;
+            var r = await MessageBox.ShowAsync(AppResources.User_SignOutTip, button: MessageBox.Button.OKCancel);
+            if (r == MessageBox.Result.OK)
+            {
+                await SignOutAsync(csc.Manage.SignOut);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(SignOut));
         }
     }
 
@@ -149,13 +158,10 @@ public sealed partial class UserService : ReactiveObject
         };
         OpenAuthWattGameCommand = ReactiveCommand.CreateFromTask<string>(async url => await OpenAuthUrl(url, FastLoginWebChannel.WattGame));
         OpenAuthOfficialCommand = ReactiveCommand.CreateFromTask<string>(async url => await OpenAuthUrl(url, FastLoginWebChannel.OfficialWebsite));
-        Task.Run(Initialize).ForgetAndDispose();
+        Task.Run(InitializeAsync).ForgetAndDispose();
     }
 
-    async void Initialize()
-    {
-        await RefreshUserAsync();
-    }
+    Task InitializeAsync() => RefreshUserAsync();
 
     static string GetCurrentUserPhoneNumber(CurrentUser? user, bool notHideMiddleFour = false)
     {
@@ -214,7 +220,14 @@ public sealed partial class UserService : ReactiveObject
 
     public async void RefreshShopToken(bool refreshToken = true)
     {
-        await RefreshShopTokenAsync(refreshToken);
+        try
+        {
+            await RefreshShopTokenAsync(refreshToken);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(RefreshShopToken));
+        }
     }
 
     /// <summary>

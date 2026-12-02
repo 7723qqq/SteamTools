@@ -212,8 +212,6 @@ public class AppItem : TemplatedControl
         PseudoClasses.Set(":pressed", false);
     }
 
-    private Vector3 _initOffset;
     private bool _isPressed;
-    private bool _isExpanded;
     private Border? _layoutRoot;
 }

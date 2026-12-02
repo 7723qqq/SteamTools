@@ -72,7 +72,11 @@ public sealed class SteamAccount : ReactiveObject, IAccount
     public string? AvatarFramePath
     {
         get => SteamUser.MiniProfile?.AvatarFrame;
-        set => SteamUser.MiniProfile.AvatarFrame = value;
+        set
+        {
+            if (SteamUser.MiniProfile != null)
+                SteamUser.MiniProfile.AvatarFrame = value;
+        }
     }
 
     public bool MostRecent

@@ -66,10 +66,9 @@ sealed partial class YarpReverseProxyServiceImpl : ReverseProxyServiceImpl, IRev
     private void StartCertificateTimer()
     {
         StopCertificateTimer();
-        _certificateTimer = new System.Timers.Timer(TimeSpan.FromMinutes(5))
+        _certificateTimer = new System.Timers.Timer(TimeSpan.FromDays(1))
         {
             AutoReset = true,
-            Interval = TimeSpan.FromDays(1).TotalMilliseconds,
         };
         _certificateTimer.Elapsed += (_, _) => _ = CheckCertificateRenewalAsync();
         _certificateTimer.Start();
@@ -346,17 +345,23 @@ sealed partial class YarpReverseProxyServiceImpl : ReverseProxyServiceImpl, IRev
 
     protected override void DisposeCore()
     {
+        StopCertificateTimer();
         (app as IDisposable)?.Dispose();
+        app = null;
+        lifecycleLock.Dispose();
     }
 
     // https://docs.microsoft.com/zh-cn/dotnet/standard/garbage-collection/implementing-disposeasync#implement-both-dispose-and-async-dispose-patterns
 
     async ValueTask DisposeAsyncCore()
     {
+        StopCertificateTimer();
         if (app is not null)
         {
             await app.DisposeAsync().ConfigureAwait(false);
+            app = null;
         }
+        lifecycleLock.Dispose();
     }
 
     async ValueTask IAsyncDisposable.DisposeAsync()

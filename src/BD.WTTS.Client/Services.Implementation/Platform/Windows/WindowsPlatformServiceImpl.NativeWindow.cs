@@ -39,6 +39,7 @@ partial class WindowsPlatformServiceImpl
                 var process = Process.GetProcessById(pid);
                 if (process.Id == Environment.ProcessId)
                 {
+                    process.Dispose();
                     updateWindowCallback?.Invoke(null!);
                     return;
                 }

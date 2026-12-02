@@ -141,8 +141,9 @@ public sealed partial class GameAccountPageViewModel
     async void SaveCurrentUser()
     {
         if (!CheckPlatformStatus(SelectedPlatform)) return;
+        var platform = SelectedPlatform!;
         var textModel = new TextBoxWindowViewModel();
-        var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_AddAccount_.Format(SelectedPlatform?.FullName), subHeader: AppResources.Title_PleaseInputCurrentAccountName_.Format(SelectedPlatform.FullName), isCancelButton: true);
+        var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_AddAccount_.Format(platform.FullName), subHeader: AppResources.Title_PleaseInputCurrentAccountName_.Format(platform.FullName), isCancelButton: true);
         if (result)
         {
             if (string.IsNullOrEmpty(textModel.Value))
@@ -150,11 +151,11 @@ public sealed partial class GameAccountPageViewModel
                 Toast.Show(ToastIcon.Warning, AppResources.Warning_PleaseInputAccountName);
                 return;
             }
-            var userAddResult = await SelectedPlatform.CurrnetUserAdd(textModel.Value);
+            var userAddResult = await platform.CurrnetUserAdd(textModel.Value);
             if (userAddResult)
             {
                 Toast.Show(ToastIcon.Success, AppResources.Success_SavedSuccessfully_.Format(textModel.Value));
-                SelectedPlatform.LoadUsers();
+                platform.LoadUsers();
             }
         }
     }

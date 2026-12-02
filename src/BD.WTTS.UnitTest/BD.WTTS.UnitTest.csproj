@@ -2,6 +2,7 @@
 
 	<PropertyGroup>
 		<IsPackable>false</IsPackable>
+		<IsTrimmable>false</IsTrimmable>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<DefineConstants>UNIT_TEST;$(DefineConstants)</DefineConstants>
 	</PropertyGroup>

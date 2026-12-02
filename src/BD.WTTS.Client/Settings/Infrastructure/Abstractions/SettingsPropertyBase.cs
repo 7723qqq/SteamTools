@@ -150,7 +150,7 @@ public abstract class SettingsPropertyBase<TValue> : SettingsPropertyBase, INoti
         });
     }
 
-    readonly Dictionary<PropertyChangedEventHandler, EventHandler<SettingsPropertyValueChangedEventArgs<TValue>>>
+    readonly Dictionary<PropertyChangedEventHandler, (EventHandler<SettingsPropertyValueChangedEventArgs<TValue>> Handler, int Count)>
         _handlers = new();
 
     event PropertyChangedEventHandler? INotifyPropertyChanged.PropertyChanged
@@ -158,16 +158,39 @@ public abstract class SettingsPropertyBase<TValue> : SettingsPropertyBase, INoti
         add
         {
             if (value == null) return;
-            ValueChanged += _handlers[value] = (sender, args) => value(sender, new PropertyChangedEventArgs("Value"));
+            lock (_handlers)
+            {
+                if (_handlers.TryGetValue(value, out var existing))
+                {
+                    _handlers[value] = (existing.Handler, existing.Count + 1);
+                }
+                else
+                {
+                    EventHandler<SettingsPropertyValueChangedEventArgs<TValue>> handler =
+                        (sender, args) => value(sender, new PropertyChangedEventArgs("Value"));
+                    _handlers[value] = (handler, 1);
+                    ValueChanged += handler;
+                }
+            }
         }
 
         remove
         {
             if (value == null) return;
-            if (_handlers.TryGetValue(value, out var handler))
+            lock (_handlers)
             {
-                ValueChanged -= handler;
-                _handlers.Remove(value);
+                if (_handlers.TryGetValue(value, out var entry))
+                {
+                    if (entry.Count > 1)
+                    {
+                        _handlers[value] = (entry.Handler, entry.Count - 1);
+                    }
+                    else
+                    {
+                        ValueChanged -= entry.Handler;
+                        _handlers.Remove(value);
+                    }
+                }
             }
         }
     }

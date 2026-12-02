@@ -5,10 +5,11 @@ using System.Net;
 
 namespace BD.WTTS.Services.Implementation;
 
-sealed class ReverseProxyHttpClientFactory : IReverseProxyHttpClientFactory
+sealed class ReverseProxyHttpClientFactory : IReverseProxyHttpClientFactory, IDisposable
 {
     readonly IDomainResolver domainResolver;
     readonly IWebProxy webProxy;
+    int disposed;
 
     /// <summary>
     /// 首次生命周期
@@ -77,11 +78,39 @@ sealed class ReverseProxyHttpClientFactory : IReverseProxyHttpClientFactory
 
     void OnLifetimeHttpHandlerDeactivate(LifetimeHttpHandler handler)
     {
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            handler.DisposeCore();
+            return;
+        }
         var lifeTimeKey = handler.LifeTimeKey;
         httpHandlerLazyCache[lifeTimeKey] = CreateNextLifetimeEntryLazy(lifeTimeKey);
         httpHandlerCleaner.Add(handler);
 
         Lazy<LifetimeEntry> CreateNextLifetimeEntryLazy(LifeTimeKey lifeTimeKey)
             => new(() => CreateLifetimeEntry(lifeTimeKey, nextLifeTime), true);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+
+        foreach (var entryLazy in httpHandlerLazyCache.Values)
+        {
+            if (entryLazy.IsValueCreated)
+            {
+                try
+                {
+                    entryLazy.Value.Handler.DisposeCore();
+                    entryLazy.Value.Client.Dispose();
+                }
+                catch
+                {
+                }
+            }
+        }
+        httpHandlerLazyCache.Clear();
+        httpHandlerCleaner.DisposeAll();
     }
 }

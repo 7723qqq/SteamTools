@@ -212,30 +212,42 @@ public partial class AuthenticatorItemModel : ReactiveObject, IDisposable
         }
     }
 
-    public void ShowQrCode()
+    public async void ShowQrCode()
     {
-        var dto = AuthData.ToExport();
-        var bytes = AuthenticatorPayloadSerializer.WriteQrExport(dto);
-
-        var bytes_compress_br = bytes.CompressByteArrayByBrotli();
-
-        var (result, stream, e) = QRCodeHelper.Create(bytes_compress_br);
-
-        switch (result)
+        try
         {
-            case QRCodeHelper.QRCodeCreateResult.Success:
-                IWindowManager.Instance.ShowTaskDialogAsync(new MessageBoxWindowViewModel()
-                {
-                    Content = new Image2 { Source = stream!, Width = 400 }
-                }, Strings.DisplayQRCode, isOkButton: false);
-                break;
-            case QRCodeHelper.QRCodeCreateResult.DataTooLong:
-                Toast.Show(ToastIcon.Error, Strings.AuthLocal_ExportToQRCodeTooLongErrorTip);
-                break;
-            case QRCodeHelper.QRCodeCreateResult.Exception:
-                Toast.Show(ToastIcon.Error, e!.Message);
-                Log.Error(nameof(AuthenticatorHomePageViewModel), e, nameof(ShowQrCode));
-                break;
+            var dto = AuthData.ToExport();
+            var bytes = AuthenticatorPayloadSerializer.WriteQrExport(dto);
+
+            var bytes_compress_br = bytes.CompressByteArrayByBrotli();
+
+            var (result, stream, e) = QRCodeHelper.Create(bytes_compress_br);
+
+            switch (result)
+            {
+                case QRCodeHelper.QRCodeCreateResult.Success:
+                    using (stream)
+                    {
+                        await IWindowManager.Instance.ShowTaskDialogAsync(new MessageBoxWindowViewModel()
+                        {
+                            Content = new Image2 { Source = stream!, Width = 400 }
+                        }, Strings.DisplayQRCode, isOkButton: false);
+                    }
+                    break;
+                case QRCodeHelper.QRCodeCreateResult.DataTooLong:
+                    stream?.Dispose();
+                    Toast.Show(ToastIcon.Error, Strings.AuthLocal_ExportToQRCodeTooLongErrorTip);
+                    break;
+                case QRCodeHelper.QRCodeCreateResult.Exception:
+                    stream?.Dispose();
+                    Toast.Show(ToastIcon.Error, e!.Message);
+                    Log.Error(nameof(AuthenticatorHomePageViewModel), e, nameof(ShowQrCode));
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(nameof(AuthenticatorItemModel), ex, nameof(ShowQrCode));
         }
     }
 

@@ -472,31 +472,38 @@ public sealed partial class IdleCardPageViewModel
             IEnumerable<Badge>? badges;
             HttpStatusCode status;
 
-        GetBadges:
-            var steam_id = SteamLoginState.SteamId.ToString();
-            (UserIdleInfo, badges, status) = await IdleCard.GetBadgesAsync(steam_id, true);
-            if (status == HttpStatusCode.Forbidden)
+            const int maxPinAttempts = 5;
+            for (var attempt = 0; ; attempt++)
             {
-                var result = await TextBoxWindowViewModel.ShowDialogAsync(new TextBoxWindowViewModel
+                var steam_id = SteamLoginState.SteamId.ToString();
+                (UserIdleInfo, badges, status) = await IdleCard.GetBadgesAsync(steam_id, true);
+                if (status == HttpStatusCode.Forbidden)
                 {
-                    Title = Strings.Idle_NeedParentalPIN,
-                    Placeholder = "PIN CODE",
-                    InputType = TextBoxWindowViewModel.TextBoxInputType.Password,
-                });
-                if (!string.IsNullOrEmpty(result))
-                {
-                    await steamSession.UnlockParental(steam_id, result);
-                    goto GetBadges;
+                    if (attempt >= maxPinAttempts)
+                        return false;
+                    var result = await TextBoxWindowViewModel.ShowDialogAsync(new TextBoxWindowViewModel
+                    {
+                        Title = Strings.Idle_NeedParentalPIN,
+                        Placeholder = "PIN CODE",
+                        InputType = TextBoxWindowViewModel.TextBoxInputType.Password,
+                    });
+                    if (!string.IsNullOrEmpty(result))
+                    {
+                        await steamSession.UnlockParental(steam_id, result);
+                        continue;
+                    }
+                    return false;
                 }
-                return false;
+                else if (status != HttpStatusCode.OK)
+                    throw new HttpRequestException($"{Strings.Idle_GetBadgesError} status code: {status}");
+                break;
             }
-            else if (status != HttpStatusCode.OK)
-                throw new HttpRequestException($"{Strings.Idle_GetBadgesError} status code: {status}");
-            goto HandleBadges;
 
-        HandleBadges:
-            Badges.Clear();
-            Badges.Add(badges!);
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                Badges.Clear();
+                Badges.Add(badges!);
+            });
             //await RefreshPrivateGameAppIds(steam_id);
             TotalCardsRemaining = 0;
             TotalCardsAvgPrice = 0;
@@ -788,24 +795,39 @@ public sealed partial class IdleCardPageViewModel
         {
             if (RunState)
             {
-                if (AutoNextCancellationTokenSource.Token.IsCancellationRequested)
-                    AutoNextCancellationTokenSource = new();
-
-                Task2.InBackground(() =>
+                if (AutoNextCancellationTokenSource.IsCancellationRequested)
                 {
-                    while (!AutoNextCancellationTokenSource.Token.IsCancellationRequested)
+                    AutoNextCancellationTokenSource.Dispose();
+                    AutoNextCancellationTokenSource = new();
+                }
+
+                var token = AutoNextCancellationTokenSource.Token;
+                Task2.InBackground(async () =>
+                {
+                    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+                    var nextSwitchMs = (double)SteamIdleSettings.SwitchTime.Value;
+                    var elapsedMs = 0d;
+                    try
                     {
-                        try
+                        while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
                         {
-                            Task.Delay(TimeSpan.FromMilliseconds(100), AutoNextCancellationTokenSource.Token).Wait();
-                            IdleTime += TimeSpan.FromMilliseconds(100);
-                            AutoNextTask().Wait();
+                            elapsedMs += 1000;
+                            var nextIdleTime = IdleTime + TimeSpan.FromSeconds(1);
+                            await MainThread2.InvokeOnMainThreadAsync(() => IdleTime = nextIdleTime);
+                            if (elapsedMs >= nextSwitchMs)
+                            {
+                                elapsedMs = 0;
+                                nextSwitchMs = SteamIdleSettings.SwitchTime.Value;
+                                await AutoNextTask().ConfigureAwait(false);
+                            }
                         }
-                        catch (AggregateException ae)
-                        {
-                            if (!ae.InnerExceptions.Any(x => x is TaskCanceledException || x is InvalidOperationException))
-                                ae.LogAndShowT();
-                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        ex.LogAndShowT();
                     }
                 }, true);
             }
@@ -826,35 +848,35 @@ public sealed partial class IdleCardPageViewModel
     /// </summary>
     private async Task AutoNextTask()
     {
-        if (IdleTime.TotalMilliseconds != 0 && IdleTime.TotalMilliseconds % SteamIdleSettings.SwitchTime.Value == 0)
+        using (await asyncLock.LockAsync())
         {
-            using (await asyncLock.LockAsync())
+            if (IsAutoNextPaused)
             {
-                if (IsAutoNextPaused)
+                return;
+            }
+            if (GetRunnableCardsRemaining() == 0) // 如果挂卡列表可挂卡数量为0，重新获取徽章数据挂卡
+            {
+                if (IsReloaded == false)
                 {
-                    return;
+                    IsReloaded = true;
+                    if (!await ReadyToGoIdle() && !IsLogin)
+                        StopIdleRun();
                 }
-                if (GetRunnableCardsRemaining() == 0) // 如果挂卡列表可挂卡数量为0，重新获取徽章数据挂卡
+                else
                 {
-                    if (IsReloaded == false)
-                    {
-                        IsReloaded = true;
-                        if (!await ReadyToGoIdle() && !IsLogin)
-                            StopIdleRun();
-                    }
-                    else
-                    {
-                        AutoNextCancellationTokenSource.Cancel();
-                        IdleComplete();
-                    }
-                    return;
+                    AutoNextCancellationTokenSource.Cancel();
+                    IdleComplete();
                 }
-                else // 开始下一个挂卡
+                return;
+            }
+            else // 开始下一个挂卡
+            {
+                IsReloaded = false;
+                await MainThread2.InvokeOnMainThreadAsync(() =>
                 {
-                    IsReloaded = false;
                     RunNextIdle();
                     ChangeRunTxt();
-                }
+                });
             }
         }
     }
@@ -867,23 +889,29 @@ public sealed partial class IdleCardPageViewModel
         {
             if (RunState)
             {
-                if (DropCardCancellationTokenSource.Token.IsCancellationRequested)
-                    DropCardCancellationTokenSource = new();
-
-                Task2.InBackground(() =>
+                if (DropCardCancellationTokenSource.IsCancellationRequested)
                 {
-                    while (!DropCardCancellationTokenSource.Token.IsCancellationRequested)
+                    DropCardCancellationTokenSource.Dispose();
+                    DropCardCancellationTokenSource = new();
+                }
+
+                var token = DropCardCancellationTokenSource.Token;
+                Task2.InBackground(async () =>
+                {
+                    try
                     {
-                        try
+                        while (!token.IsCancellationRequested)
                         {
-                            Task.Delay(TimeSpan.FromMinutes(SteamIdleSettings.RefreshBadgesTime.Value), DropCardCancellationTokenSource.Token).Wait();
-                            AutoCardDropCheck().Wait();
+                            await Task.Delay(TimeSpan.FromMinutes(SteamIdleSettings.RefreshBadgesTime.Value), token).ConfigureAwait(false);
+                            await AutoCardDropCheck().ConfigureAwait(false);
                         }
-                        catch (AggregateException ae)
-                        {
-                            if (!ae.InnerExceptions.Any(x => x is TaskCanceledException || x is InvalidOperationException))
-                                ae.LogAndShowT();
-                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        ex.LogAndShowT();
                     }
                 }, true);
             }
@@ -970,7 +998,7 @@ public sealed partial class IdleCardPageViewModel
         {
             SteamId = SteamLoginState.SteamId.ToString(),
             AccessToken = SteamLoginState.AccessToken,
-            RefreshToken = SteamLoginState.RefreshToken
+            RefreshToken = SteamLoginState.RefreshToken ?? string.Empty
         };
         session.GenerateSetCookie();
         var sessionService = Ioc.Get<ISteamSessionService>();

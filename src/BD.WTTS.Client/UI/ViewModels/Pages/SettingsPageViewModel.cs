@@ -98,11 +98,14 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
         {
             if (IOPath.TryOpenRead(imagePath, out var stream, out var _))
             {
-                var (isImage, _) = FileFormat.IsImage(stream);
-                if (isImage)
+                using (stream)
                 {
-                    UISettings.WindowBackgroundCustomImagePath.Value = imagePath;
-                    return;
+                    var (isImage, _) = FileFormat.IsImage(stream);
+                    if (isImage)
+                    {
+                        UISettings.WindowBackgroundCustomImagePath.Value = imagePath;
+                        return;
+                    }
                 }
             }
         }

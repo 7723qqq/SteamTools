@@ -28,9 +28,7 @@ abstract class TcpReverseProxyHandler : ConnectionHandler
     {
         var cancellationToken = context.ConnectionClosed;
         using var connection = await CreateConnectionAsync(cancellationToken);
-        var task1 = connection.CopyToAsync(context.Transport.Output, cancellationToken);
-        var task2 = context.Transport.Input.CopyToAsync(connection, cancellationToken);
-        await Task.WhenAny(task1, task2);
+        await TunnelRelayHelper.RelayAsync(connection, context.Transport, cancellationToken);
     }
 
     /// <summary>
@@ -41,26 +39,30 @@ abstract class TcpReverseProxyHandler : ConnectionHandler
     /// <exception cref="AggregateException"></exception>
     private async Task<Stream> CreateConnectionAsync(CancellationToken cancellationToken)
     {
-        var innerExceptions = new List<Exception>();
+        List<Exception>? innerExceptions = null;
         await foreach (var address in domainResolver.ResolveAsync(endPoint, cancellationToken))
         {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            {
+                NoDelay = true,
+            };
             try
             {
-                using var timeoutTokenSource = new CancellationTokenSource(connectTimeout);
-                using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutTokenSource.Token);
+                using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                linkedTokenSource.CancelAfter(connectTimeout);
                 await socket.ConnectAsync(address, endPoint.Port, linkedTokenSource.Token);
-                return new NetworkStream(socket, ownsSocket: false);
+                return new NetworkStream(socket, ownsSocket: true);
             }
             catch (Exception ex)
             {
                 socket.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
+                innerExceptions ??= new List<Exception>();
                 innerExceptions.Add(ex);
             }
         }
         throw new AggregateException(
-            $"Unable to connect to {endPoint.Host}:{endPoint.Port}.", innerExceptions);
+            $"Unable to connect to {endPoint.Host}:{endPoint.Port}.", innerExceptions ?? (IEnumerable<Exception>)Array.Empty<Exception>());
     }
 }
 #endif

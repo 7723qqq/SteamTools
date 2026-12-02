@@ -18,6 +18,8 @@ sealed class FlowAnalyzer : IFlowAnalyzer
     /// <param name="length"></param>
     public void OnFlow(FlowType flowType, int length)
     {
+        if (length <= 0)
+            return;
         if (flowType == FlowType.Read)
             readQueues.OnFlow(length);
         else
@@ -30,8 +32,8 @@ sealed class FlowAnalyzer : IFlowAnalyzer
     /// <returns></returns>
     public FlowStatistics GetFlowStatistics() => new()
     {
-        TotalRead = readQueues.TotalBytes,
-        TotalWrite = writeQueues.TotalBytes,
+        TotalRead = readQueues.GetTotalBytes(),
+        TotalWrite = writeQueues.GetTotalBytes(),
         ReadRate = readQueues.GetRate(),
         WriteRate = writeQueues.GetRate(),
     };
@@ -40,9 +42,6 @@ sealed class FlowAnalyzer : IFlowAnalyzer
     {
         readonly Counter[] counters = new Counter[CounterCount];
         readonly int intervalSeconds;
-        long totalBytes;
-
-        public long TotalBytes => Volatile.Read(ref totalBytes);
 
         public FlowQueues(int intervalSeconds)
         {
@@ -59,7 +58,15 @@ sealed class FlowAnalyzer : IFlowAnalyzer
                 Volatile.Write(ref counter.Length, 0);
             }
             Interlocked.Add(ref counter.Length, length);
-            Interlocked.Add(ref totalBytes, length);
+            Interlocked.Add(ref counter.TotalBytes, length);
+        }
+
+        public long GetTotalBytes()
+        {
+            long total = 0;
+            for (var i = 0; i < counters.Length; i++)
+                total += Volatile.Read(ref counters[i].TotalBytes);
+            return total;
         }
 
         public double GetRate()
@@ -76,10 +83,18 @@ sealed class FlowAnalyzer : IFlowAnalyzer
             return length / (double)intervalSeconds;
         }
 
+        // 独占 64 字节缓存行，消除多线程统计时的伪共享与全局计数器争用
+        [StructLayout(LayoutKind.Explicit, Size = 64)]
         struct Counter
         {
+            [FieldOffset(0)]
             public long Ticks;
+
+            [FieldOffset(8)]
             public long Length;
+
+            [FieldOffset(16)]
+            public long TotalBytes;
         }
     }
 }

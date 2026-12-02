@@ -5,8 +5,8 @@ using System.Text.Json;
 using BD.SteamClient.Models;
 using BD.SteamClient.Services;
 using System.Security.Cryptography;
+using BD.WTTS.Helpers;
 using WinAuth;
-using JsonException = System.Text.Json.JsonException;
 
 namespace BD.WTTS.UI.ViewModels;
 
@@ -132,33 +132,12 @@ internal sealed class AuthenticatorSavedSteamAccounts : ISteamSavedAccountProvid
 
     static TokenPlatform? GetUsableTokenPlatform(string? token, ulong steamId, bool refresh)
     {
-        if (string.IsNullOrWhiteSpace(token)) return null;
-        try
-        {
-            var parts = token.Split('.');
-            if (parts.Length != 3 || parts[0].Length == 0 || parts[2].Length == 0) return null;
-            var payload = parts[1].Replace('-', '+').Replace('_', '/');
-            payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
-            using var doc = JsonDocument.Parse(Convert.FromBase64String(payload));
-            var root = doc.RootElement;
-            if (root.GetProperty("sub").GetString() != steamId.ToString(CultureInfo.InvariantCulture) ||
-                root.GetProperty("exp").GetInt64() <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return null;
-            var aud = root.GetProperty("aud");
-            if (aud.ValueKind != JsonValueKind.Array) return null;
-            var mobile = false;
-            var web = false;
-            var derive = false;
-            foreach (var audience in aud.EnumerateArray())
-            {
-                mobile |= audience.GetString() == "mobile";
-                web |= audience.GetString() == "web";
-                derive |= audience.GetString() == "derive";
-            }
-            // Local suitability check only; the community request authenticates the token with Steam.
-            if (derive != refresh || (!web && !(refresh && mobile))) return null;
-            return mobile ? TokenPlatform.App : TokenPlatform.Web;
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or KeyNotFoundException or OverflowException) { return null; }
+        if (!SteamJwtHelper.TryReadAudiences(token, steamId, out var mobile, out var web, out var derive))
+            return null;
+        // Local suitability check only; the community request authenticates the token with Steam.
+        if (derive != refresh || (!web && !(refresh && mobile)))
+            return null;
+        return mobile ? TokenPlatform.App : TokenPlatform.Web;
     }
 
     internal static async Task<SteamSession> CreateWebSessionAsync(ulong steamId, string? accessToken, string? refreshToken,

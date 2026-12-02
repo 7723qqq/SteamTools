@@ -9,6 +9,11 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
     readonly IDomainResolver domainResolver;
     readonly IWebProxy webProxy;
     readonly TlsSniPattern tlsSniPattern;
+    readonly bool isSniNone;
+    readonly bool isSniDomainOnly;
+    readonly bool hasSniDomainToken;
+    readonly bool hasSniRandomToken;
+    readonly string proxyAuthHeader;
     readonly TimeSpan connectTimeout = TimeSpan.FromSeconds(10d);
 
     public ReverseProxyHttpClientHandler(IDomainConfig domainConfig, IDomainResolver domainResolver, IWebProxy webProxy)
@@ -17,6 +22,14 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         this.domainResolver = domainResolver;
         this.webProxy = webProxy;
         tlsSniPattern = domainConfig.GetTlsSniPattern();
+        var sniRaw = tlsSniPattern.Value;
+        isSniNone = string.IsNullOrEmpty(sniRaw);
+        isSniDomainOnly = string.Equals(sniRaw, TlsSniPattern.DomainValue, StringComparison.OrdinalIgnoreCase);
+        hasSniDomainToken = !isSniNone && !isSniDomainOnly && sniRaw.Contains(TlsSniPattern.DomainValue, StringComparison.OrdinalIgnoreCase);
+        hasSniRandomToken = !isSniNone && !isSniDomainOnly && sniRaw.Contains(TlsSniPattern.RandomValue, StringComparison.OrdinalIgnoreCase);
+        proxyAuthHeader = webProxy.Credentials is NetworkCredential credentials
+            ? $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.UserName}:{credentials.Password}"))}\r\n"
+            : string.Empty;
         InnerHandler = CreateSocketsHttpHandler();
     }
 
@@ -31,22 +44,33 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         var uri = request.RequestUri ??
             throw new ApplicationException("The requested URI must be specified.");
 
-        // 请求上下文信息
-        var isHttps = uri.Scheme == Uri.UriSchemeHttps;
-        var tlsSniValue = tlsSniPattern.WithDomain(uri.Host).WithRandom();
-        request.SetRequestContext(new RequestContext(isHttps, tlsSniValue));
-
         // Preserve a non-default port in the forwarded Host header.
-        request.Headers.Host = uri.Authority;
-        //request.RequestUri = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttp }.Uri;
+        var authority = uri.Authority;
+        if (!string.Equals(request.Headers.Host, authority, StringComparison.Ordinal))
+            request.Headers.Host = authority;
 
         if (domainConfig.Timeout != null)
         {
-            using var timeoutTokenSource = new CancellationTokenSource(domainConfig.Timeout.Value);
-            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutTokenSource.Token);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedTokenSource.CancelAfter(domainConfig.Timeout.Value);
             return await base.SendAsync(request, linkedTokenSource.Token);
         }
         return await base.SendAsync(request, cancellationToken);
+    }
+
+    TlsSniPattern ResolveTlsSni(Uri uri)
+    {
+        if (isSniNone)
+            return TlsSniPattern.None;
+        if (isSniDomainOnly)
+            return new TlsSniPattern(uri.Host);
+
+        var value = tlsSniPattern;
+        if (hasSniDomainToken)
+            value = value.WithDomain(uri.Host);
+        if (hasSniRandomToken)
+            value = value.WithRandom();
+        return value;
     }
 
     /// <summary>
@@ -66,6 +90,7 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
         EnableMultipleHttp2Connections = true,
         EnableMultipleHttp3Connections = true,
+        InitialHttp2StreamWindowSize = 1024 * 1024,
         RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
         ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
     };
@@ -83,7 +108,10 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         }
 
         var proxyEndPoint = new DnsEndPoint(proxyUri.Host, proxyUri.Port);
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
+        {
+            NoDelay = true,
+        };
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -104,15 +132,15 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
                     break;
             }
 
-            if (context.InitialRequestMessage.RequestUri.Scheme == "https" || context.InitialRequestMessage.RequestUri.Port == 443)
+            if (context.InitialRequestMessage.RequestUri.Scheme == Uri.UriSchemeHttps || context.InitialRequestMessage.RequestUri.Port == 443)
             {
-                var requestContext = context.InitialRequestMessage.GetRequestContext();
+                var tlsSniValue = ResolveTlsSni(context.InitialRequestMessage.RequestUri);
                 var sslStream = new SslStream(stream, leaveInnerStreamOpen: false);
                 try
                 {
                     await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                     {
-                        TargetHost = requestContext.TlsSniValue.Value,
+                        TargetHost = tlsSniValue.Value,
                         RemoteCertificateValidationCallback = (_, cert, _, errors) => ValidateServerCertificate(context, cert, errors),
                     }, timeout.Token);
                     return sslStream;
@@ -142,17 +170,12 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
 
     private async Task ConnectHttpProxy(NetworkStream stream, SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
-        var credentials = webProxy.Credentials as NetworkCredential;
-        var authHeader = credentials != null
-            ? $"Proxy-Authorization: Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.UserName}:{credentials.Password}"))}\r\n"
-            : string.Empty;
-
         var host = context.DnsEndPoint.Host;
         if (IPAddress.TryParse(host, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
             host = $"[{host}]";
         var connectRequest = $"CONNECT {host}:{context.DnsEndPoint.Port} HTTP/1.1\r\n" +
                              $"Host: {host}:{context.DnsEndPoint.Port}\r\n" +
-                             $"{authHeader}\r\n";
+                             $"{proxyAuthHeader}\r\n";
 
         var connectBytes = Encoding.ASCII.GetBytes(connectRequest);
         await stream.WriteAsync(connectBytes, cancellationToken);
@@ -164,16 +187,32 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         {
             var length = 0;
             var headersComplete = false;
+            var socket = stream.Socket;
             while (length < maxHeaderLength)
             {
-                await stream.ReadExactlyAsync(buffer.AsMemory(length, 1), cancellationToken);
-                length++;
-                if (length >= 4 && buffer[length - 4] == '\r' && buffer[length - 3] == '\n' &&
-                    buffer[length - 2] == '\r' && buffer[length - 1] == '\n')
+                var peeked = await socket.ReceiveAsync(buffer.AsMemory(length, maxHeaderLength - length), SocketFlags.Peek, cancellationToken);
+                if (peeked == 0)
+                    throw new EndOfStreamException("Proxy closed connection before completing CONNECT response headers.");
+
+                var searchStart = Math.Max(0, length - 3);
+                var totalPeeked = length + peeked;
+                var endMarkerIndex = buffer.AsSpan(searchStart, totalPeeked - searchStart).IndexOf("\r\n\r\n"u8);
+                if (endMarkerIndex >= 0)
                 {
+                    var headerEnd = searchStart + endMarkerIndex + 4;
+                    var toConsume = headerEnd - length;
+                    if (toConsume > 0)
+                    {
+                        await stream.ReadExactlyAsync(buffer.AsMemory(length, toConsume), cancellationToken);
+                    }
+                    length = headerEnd;
                     headersComplete = true;
                     break;
                 }
+
+                // 尚未收到完整的 \r\n\r\n 结束符，先消费当前已到达的响应头字节，避免下次 Peek 重复读取
+                await stream.ReadExactlyAsync(buffer.AsMemory(length, peeked), cancellationToken);
+                length = totalPeeked;
             }
             var statusLineLength = buffer.AsSpan(0, length).IndexOf((byte)'\n');
             if (statusLineLength < 0)
@@ -351,9 +390,8 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
             domainConfig.IPAddress == null &&
             domainConfig.ForwardDestination == null)
         {
-            using var timeoutTokenSource = new CancellationTokenSource(connectTimeout);
-            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(
-                timeoutTokenSource.Token, cancellationToken);
+            using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            linkedTokenSource.CancelAfter(connectTimeout);
             try
             {
                 return await ConnectAsync(context,
@@ -361,7 +399,7 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
                     linkedTokenSource.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException ex) when (
-                timeoutTokenSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                linkedTokenSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"HTTP connection to {literalAddress} timed out.", ex);
@@ -424,6 +462,7 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
 
         StartNext();
         Task? hedgeTimer = Task.Delay(hedgeDelay, linked.Token);
+        var waitList = new List<Task>(candidates.Count + 1);
 
         try
         {
@@ -436,7 +475,11 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
                 }
                 else
                 {
-                    finished = await Task.WhenAny(pending.Cast<Task>().Append(hedgeTimer)).ConfigureAwait(false);
+                    waitList.Clear();
+                    for (var i = 0; i < pending.Count; i++)
+                        waitList.Add(pending[i]);
+                    waitList.Add(hedgeTimer);
+                    finished = await Task.WhenAny(waitList).ConfigureAwait(false);
                     if (ReferenceEquals(finished, hedgeTimer))
                     {
                         hedgeTimer = null;
@@ -497,8 +540,8 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
     async Task<Stream> ConnectAttemptAsync(SocketsHttpConnectionContext context, IPEndPoint ipEndPoint, string healthHost, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
-        using var timeoutTokenSource = new CancellationTokenSource(connectTimeout);
-        using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(timeoutTokenSource.Token, cancellationToken);
+        using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        linkedTokenSource.CancelAfter(connectTimeout);
         try
         {
             var stream = await ConnectAsync(context, ipEndPoint, linkedTokenSource.Token).ConfigureAwait(false);
@@ -507,9 +550,9 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
         }
         catch (Exception ex)
         {
-            var timedOut = timeoutTokenSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
+            var timedOut = linkedTokenSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
             // 对冲成功后其余连接会被取消，这种取消不代表地址不可用，不计入失败
-            var cancelled = !timedOut && (linkedTokenSource.IsCancellationRequested || cancellationToken.IsCancellationRequested);
+            var cancelled = !timedOut && cancellationToken.IsCancellationRequested;
             if (!cancelled)
                 domainResolver.RecordConnectResult(healthHost, ipEndPoint.Address, null);
             if (timedOut)
@@ -527,16 +570,19 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
     /// <returns></returns>
     async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, IPEndPoint ipEndPoint, CancellationToken cancellationToken)
     {
-        var socket = new Socket(ipEndPoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        var socket = new Socket(ipEndPoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+        {
+            NoDelay = true,
+        };
         try
         {
             await socket.ConnectAsync(ipEndPoint, cancellationToken);
             var stream = new NetworkStream(socket, ownsSocket: true);
-            var requestContext = context.InitialRequestMessage.GetRequestContext();
-            if (!requestContext.IsHttps)
+            var requestUri = context.InitialRequestMessage.RequestUri;
+            if (requestUri == null || !string.Equals(requestUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 return stream;
 
-            var tlsSniValue = requestContext.TlsSniValue.WithIPAddress(ipEndPoint.Address);
+            var tlsSniValue = ResolveTlsSni(requestUri).WithIPAddress(ipEndPoint.Address);
             var sslStream = new SslStream(stream, leaveInnerStreamOpen: false);
             try
             {
@@ -666,17 +712,17 @@ sealed class ReverseProxyHttpClientHandler : DelegatingHandler
     /// <returns></returns>
     static bool IsMatch(string dnsName, string? domain)
     {
-        if (domain == null)
+        if (string.IsNullOrEmpty(dnsName) || string.IsNullOrEmpty(domain))
         {
             return false;
         }
-        if (dnsName == domain)
+        if (string.Equals(dnsName, domain, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
         if (dnsName[0] == '*')
         {
-            return domain.EndsWith(dnsName[1..]);
+            return domain.AsSpan().EndsWith(dnsName.AsSpan(1), StringComparison.OrdinalIgnoreCase);
         }
         return false;
     }

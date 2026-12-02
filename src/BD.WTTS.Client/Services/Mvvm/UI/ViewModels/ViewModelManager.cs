@@ -20,14 +20,10 @@ internal sealed class ViewModelManager : ReactiveObject, IViewModelManager
     public T Get<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] T>() where T : ViewModelBase
     {
         var vmType = typeof(T);
-        if (viewModelCaches.TryGetValue(vmType, out var vmValue))
-        {
-            return (T)vmValue;
-        }
-        else
+        return (T)viewModelCaches.GetOrAdd(vmType, _ =>
         {
             T vmValue2;
-            if (viewModelDataCaches.TryGetValue(vmType, out var value))
+            if (viewModelDataCaches.TryRemove(vmType, out var value))
             {
                 var viewModel = Serializable.DMP2<T>(value);
                 vmValue2 = viewModel.ThrowIsNull();
@@ -36,37 +32,31 @@ internal sealed class ViewModelManager : ReactiveObject, IViewModelManager
             {
                 vmValue2 = Activator.CreateInstance<T>();
             }
-            viewModelCaches[vmType] = vmValue2;
-            // A live view model replaces its serialized snapshot; preserve newer concurrent snapshots.
-            if (value != null)
-                viewModelDataCaches.TryRemove(new KeyValuePair<Type, byte[]>(vmType, value));
             return vmValue2;
-        }
+        });
     }
 
     public ViewModelBase Get([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type vmType)
     {
-        if (viewModelCaches.TryGetValue(vmType, out var vmValue))
+        if (viewModelCaches.TryGetValue(vmType, out var cached))
+            return cached;
+
+        ViewModelBase created;
+        if (viewModelDataCaches.TryRemove(vmType, out var value))
         {
-            return vmValue;
+            var viewModel = (ViewModelBase?)Serializable.DMP2(vmType, value);
+            created = viewModel.ThrowIsNull();
         }
         else
         {
-            ViewModelBase? vmValue2;
-            if (viewModelDataCaches.TryGetValue(vmType, out var value))
-            {
-                var viewModel = (ViewModelBase?)Serializable.DMP2(vmType, value);
-                vmValue2 = viewModel.ThrowIsNull();
-            }
-            else
-            {
-                vmValue2 = (ViewModelBase)Activator.CreateInstance(vmType)!;
-            }
-            viewModelCaches[vmType] = vmValue2;
-            if (value != null)
-                viewModelDataCaches.TryRemove(new KeyValuePair<Type, byte[]>(vmType, value));
-            return vmValue2;
+            created = (ViewModelBase)Activator.CreateInstance(vmType)!;
         }
+
+        if (viewModelCaches.TryAdd(vmType, created))
+            return created;
+
+        created.Dispose();
+        return viewModelCaches[vmType];
     }
 
     public void Dispose(ViewModelBase viewModel)
@@ -75,6 +65,7 @@ internal sealed class ViewModelManager : ReactiveObject, IViewModelManager
         var value = Serializable.SMP2(vmType, viewModel);
         viewModelDataCaches[vmType] = value;
         viewModelCaches.TryRemove(vmType, out var _);
+        viewModel.Dispose();
     }
 
     void Dispose(bool disposing)

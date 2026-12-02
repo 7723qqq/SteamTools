@@ -107,7 +107,7 @@ public sealed class CertificateRevocationTest
     public void CrlGeneratorRejectsCertificateWithoutPrivateKey()
     {
         using var ca = CreateCaCertificate();
-        using var publicOnly = new X509Certificate2(ca.Export(X509ContentType.Cert));
+        using var publicOnly = X509CertificateLoader.LoadCertificate(ca.Export(X509ContentType.Cert));
 
         Assert.Throws<CryptographicException>(() =>
             CrlGenerator.Generate(publicOnly, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(7), 1));

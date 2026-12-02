@@ -27,7 +27,7 @@ sealed class HttpProxyPacMiddleware
         {
             var proxyPac = CreateProxyPac(context.Request.Host);
             context.Response.ContentType = "application/x-ns-proxy-autoconfig";
-            context.Response.Headers.Add("Content-Disposition", $"attachment;filename=proxy.pac");
+            context.Response.Headers.ContentDisposition = "attachment;filename=proxy.pac";
             await context.Response.WriteAsync(proxyPac);
         }
         else

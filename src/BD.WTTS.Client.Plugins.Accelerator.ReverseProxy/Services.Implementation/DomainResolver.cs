@@ -66,7 +66,16 @@ sealed class DomainResolver : IDomainResolver, IDisposable
     }
 
     public async void CheckIpv6SupportAsync(CancellationToken cancellationToken = default)
-        => await RefreshIpv6SupportAsync();
+    {
+        try
+        {
+            await RefreshIpv6SupportAsync();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
 
     async Task RefreshIpv6SupportAsync()
     {
@@ -81,12 +90,18 @@ sealed class DomainResolver : IDomainResolver, IDisposable
         lock (networkSync)
         {
             if (disposed) return;
-            networkChangeTimer?.Dispose();
-            networkChangeTimer = new System.Threading.Timer(
-                _ => _ = Task.Run(HandleNetworkAddressChangedAsync),
-                null,
-                TimeSpan.FromMilliseconds(500),
-                Timeout.InfiniteTimeSpan);
+            if (networkChangeTimer == null)
+            {
+                networkChangeTimer = new System.Threading.Timer(
+                    _ => _ = Task.Run(HandleNetworkAddressChangedAsync),
+                    null,
+                    TimeSpan.FromMilliseconds(500),
+                    Timeout.InfiniteTimeSpan);
+            }
+            else
+            {
+                networkChangeTimer.Change(TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
+            }
         }
     }
 

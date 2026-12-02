@@ -44,7 +44,7 @@ public sealed class HttpReverseProxyMiddlewareUnitTest
         s.Write(html_end);
 
         var new_html = encoding.GetString(s.ToArray());
-        TestContext.WriteLine(new_html);
+        TestContext.Out.WriteLine(new_html);
     }
 
     [Test]

@@ -71,7 +71,10 @@ public sealed partial class CsgoVacRepairPageViewModel : ViewModelBase
                 OutputString = string.Empty;
             });
 #if WINDOWS
-            arg ??= $"\"{Path.GetDirectoryName(ISteamService.Instance.SteamProgramPath)}\\bin\"";
+            var steamDir = Path.GetDirectoryName(ISteamService.Instance.SteamProgramPath);
+            if (string.IsNullOrWhiteSpace(arg) && string.IsNullOrWhiteSpace(steamDir))
+                throw new InvalidOperationException("Steam program path is not configured.");
+            arg ??= $"\"{steamDir}\\bin\"";
             await ExecuteScriptAsync(arg).ConfigureAwait(false);
 #else
             throw new PlatformNotSupportedException();
@@ -136,11 +139,24 @@ public sealed partial class CsgoVacRepairPageViewModel : ViewModelBase
 
     async Task ConsumeReader(TextReader reader)
     {
+        var buffer = new StringBuilder();
+        var lastFlush = Stopwatch.GetTimestamp();
         string? text;
         while ((text = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
         {
-            var line = text;
-            await Dispatcher.UIThread.InvokeAsync(() => OutHandle(line));
+            AppendFormattedLine(buffer, text);
+            if (buffer.Length >= 1024 || Stopwatch.GetElapsedTime(lastFlush) >= TimeSpan.FromMilliseconds(100))
+            {
+                var chunk = buffer.ToString();
+                buffer.Clear();
+                lastFlush = Stopwatch.GetTimestamp();
+                await Dispatcher.UIThread.InvokeAsync(() => OutputString += chunk);
+            }
+        }
+        if (buffer.Length > 0)
+        {
+            var chunk = buffer.ToString();
+            await Dispatcher.UIThread.InvokeAsync(() => OutputString += chunk);
         }
     }
 
@@ -208,24 +224,34 @@ public sealed partial class CsgoVacRepairPageViewModel : ViewModelBase
 
 #endif
 
-    void OutHandle(string? msg)
+    static void AppendFormattedLine(StringBuilder sb, string? msg)
     {
         if (!string.IsNullOrEmpty(msg))
         {
-            OutputString += (msg switch
+            sb.AppendLine(msg switch
             {
                 "Info - ※>>> 执行修复启动器服务项" => Strings.L10nGames_RepairLauncherService,
                 "Info - ※ 恢复DEP默认启动设置" => Strings.L10nGames_RestoreDep,
                 "Info - ※>>> 重启 Steam" => Strings.L10nGames_RestartSteam,
                 "Info - ※ 执行完毕" => Strings.L10nGames_RepairComplete,
                 _ => msg,
-            }) + Environment.NewLine;
+            });
 
             if (msg.Contains("Add firewall exception failed for steamservice.exe", StringComparison.OrdinalIgnoreCase))
             {
-                OutputString += Strings.L10nGames_RepairServicesFailed;
-                OutputString += Strings.L10nGames_RepairFirewall;
+                sb.Append(Strings.L10nGames_RepairServicesFailed);
+                sb.Append(Strings.L10nGames_RepairFirewall);
             }
+        }
+    }
+
+    void OutHandle(string? msg)
+    {
+        if (!string.IsNullOrEmpty(msg))
+        {
+            var sb = new StringBuilder();
+            AppendFormattedLine(sb, msg);
+            OutputString += sb.ToString();
         }
     }
 

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 // ReSharper disable once CheckNamespace
 namespace BD.WTTS.Services;
 
-public sealed partial class NoticeService : ReactiveObject
+public sealed partial class NoticeService : ReactiveObject, IDisposable
 {
     static readonly Lazy<NoticeService> mCurrent = new(() => new(), LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -103,6 +103,11 @@ public sealed partial class NoticeService : ReactiveObject
         TracepointHelper.TrackEvent(nameof(MarkNotificationsHasRead));
         GeneralSettings.LastLookNoticeDateTime.Value = DateTimeOffset.Now;
         VerifyNotificationsHasRead();
+    }
+
+    public void Dispose()
+    {
+        _timer.Dispose();
     }
 
 #if DEBUG

@@ -32,7 +32,7 @@ do
             if (line.StartsWith("* "))
             {
                 var name = line.Substring("[", "]");
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (string.IsNullOrWhiteSpace(name)) continue;
                 var index = line.IndexOf("]");
                 if (index < 0) continue;
                 var url = line[index..].Substring("(", ")");

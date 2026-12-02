@@ -13,8 +13,21 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
 
     protected override string? DefaultClientName => TAG;
 
-    readonly ConcurrentDictionary<(Uri Server, string Host, DnsQueryType Type), IPAddressResult> Cache = new();
+    readonly ConcurrentDictionary<(Uri Server, string Host, DnsQueryType Type), IPAddressResult> Cache = new(CacheKeyComparer.Instance);
     readonly ConcurrentDictionary<Uri, Lazy<HttpClient>> dnsClients = new();
+
+    sealed class CacheKeyComparer : IEqualityComparer<(Uri Server, string Host, DnsQueryType Type)>
+    {
+        public static readonly CacheKeyComparer Instance = new();
+
+        public bool Equals((Uri Server, string Host, DnsQueryType Type) x, (Uri Server, string Host, DnsQueryType Type) y)
+            => x.Type == y.Type &&
+               Equals(x.Server, y.Server) &&
+               string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((Uri Server, string Host, DnsQueryType Type) obj)
+            => HashCode.Combine(obj.Server, StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Host), obj.Type);
+    }
 
     public DnsDohAnalysisService(
             ILoggerFactory loggerFactory,
@@ -57,11 +70,13 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
     HttpClient GetDnsHttpClient(Uri server) => dnsClients.GetOrAdd(server, static _ =>
         new Lazy<HttpClient>(static () =>
         {
-            var handler = new HttpClientHandler
+            var handler = new SocketsHttpHandler
             {
                 UseCookies = false,
                 UseProxy = false,
                 Proxy = HttpNoProxy.Instance,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             };
             return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(3) };
         })).Value;
@@ -70,27 +85,34 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
     {
         var query = DnsQueryFactory.CreateQuery(host, queryType);
         // A DNS header and a single question fit within 512 bytes even with the longest valid name.
-        var payload = new byte[512];
-        var length = 0;
-        query.WriteBytes(payload, ref length);
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, server)
+        var payload = System.Buffers.ArrayPool<byte>.Shared.Rent(512);
+        try
         {
-            Content = new ReadOnlyMemoryContent(payload.AsMemory(0, length)),
-        };
-        request.Content.Headers.ContentType = new(DnsMessageMediaType);
-        request.Headers.Accept.Add(new(DnsMessageMediaType));
+            var length = 0;
+            query.WriteBytes(payload, ref length);
 
-        using var response = await GetDnsHttpClient(server).SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        var answer = new DnsMessage();
-        var offset = 0;
-        answer.ReadBytes(bytes, ref offset);
-        if (offset != bytes.Length)
-            throw new InvalidDataException("The DoH response contains trailing data.");
+            using var request = new HttpRequestMessage(HttpMethod.Post, server)
+            {
+                Content = new ReadOnlyMemoryContent(payload.AsMemory(0, length)),
+            };
+            request.Content.Headers.ContentType = new(DnsMessageMediaType);
+            request.Headers.Accept.Add(new(DnsMessageMediaType));
 
-        return answer;
+            using var response = await GetDnsHttpClient(server).SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            var answer = new DnsMessage();
+            var offset = 0;
+            answer.ReadBytes(bytes, ref offset);
+            if (offset != bytes.Length)
+                throw new InvalidDataException("The DoH response contains trailing data.");
+
+            return answer;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(payload);
+        }
     }
 
     public async Task<int> DohAnalysisHostnameTimeAsync(string? dohAddres, string url, CancellationToken cancellationToken = default)
@@ -120,7 +142,7 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = (server, host, queryType);
-        if (useCache && Cache.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow < cached.ExpiresAt)
+        if (useCache && Cache.TryGetValue(key, out var cached) && Stopwatch.GetTimestamp() < cached.ExpiresAtTicks)
             return cached.IPAddresses;
 
         var answer = await QueryServerAsync(server, host, queryType, cancellationToken);
@@ -139,7 +161,11 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
                             break;
                     }
                 }
-                Cache[key] = new() { IPAddresses = addresses, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(seconds) };
+                Cache[key] = new()
+                {
+                    IPAddresses = addresses,
+                    ExpiresAtTicks = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency),
+                };
             }
         }
         return addresses;
@@ -149,7 +175,7 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
     {
         public IPAddress[] IPAddresses { get; init; }
 
-        public DateTimeOffset ExpiresAt { get; init; }
+        public long ExpiresAtTicks { get; init; }
     }
 
     /// <summary>
@@ -162,19 +188,49 @@ sealed class DnsDohAnalysisService : GeneralHttpClientFactory, IDisposable
     public async IAsyncEnumerable<IPAddress> DohAnalysisDomainIpAsync(string? dohAddres, string hostNameOrAddress, bool isIPv6, bool useCache = true, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var server = GetDohAddres(dohAddres);
-        IPAddress[] result = Array.Empty<IPAddress>();
-        if (isIPv6)
+        // AAAA 与 A 并行查询，避免 IPv6 可解析但不可达时缺少 IPv4 候选回退
+        var ipv6Task = isIPv6 ? QuerySafeAsync(server, hostNameOrAddress, DnsQueryType.AAAA, useCache, cancellationToken) : null;
+        var ipv4Task = QuerySafeAsync(server, hostNameOrAddress, DnsQueryType.A, useCache, cancellationToken);
+
+        var hasAny = false;
+        if (ipv6Task != null)
         {
-            try
+            var (ipv6, ipv6Error) = await ipv6Task;
+            if (ipv6Error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ipv6Error);
+            if (ipv6 != null)
             {
-                result = await Query(server, hostNameOrAddress, DnsQueryType.AAAA, useCache, cancellationToken);
+                foreach (var item in ipv6)
+                {
+                    hasAny = true;
+                    yield return item;
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception) { }
         }
-        if (result.Length == 0)
-            result = await Query(server, hostNameOrAddress, DnsQueryType.A, useCache, cancellationToken);
-        foreach (var item in result)
-            yield return item;
+
+        var (ipv4, ipv4Error) = await ipv4Task;
+        if (ipv4Error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ipv4Error);
+        if (ipv4 != null)
+        {
+            foreach (var item in ipv4)
+                yield return item;
+        }
+        else if (ipv4Error != null && !hasAny)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ipv4Error);
+        }
+    }
+
+    async Task<(IPAddress[]? Addresses, Exception? Error)> QuerySafeAsync(Uri server, string host, DnsQueryType queryType, bool useCache, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await Query(server, host, queryType, useCache, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex);
+        }
     }
 }

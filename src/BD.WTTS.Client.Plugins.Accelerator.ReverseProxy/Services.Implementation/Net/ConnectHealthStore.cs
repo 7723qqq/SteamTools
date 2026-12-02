@@ -17,10 +17,22 @@ sealed class ConnectHealthStore
     /// 记录过期时间
     /// </summary>
     readonly TimeSpan entryTtl;
-    static readonly long CleanupIntervalTicks = Stopwatch.Frequency * TimeSpan.FromMinutes(1).Seconds;
+    static readonly long CleanupIntervalTicks = Stopwatch.Frequency * (long)TimeSpan.FromMinutes(1).TotalSeconds;
 
-    readonly ConcurrentDictionary<(string Host, IPAddress Address), Entry> entries = new();
+    readonly ConcurrentDictionary<(string Host, IPAddress Address), Entry> entries = new(HostAddressComparer.Instance);
     long lastCleanupTimestamp = -CleanupIntervalTicks;
+
+    sealed class HostAddressComparer : IEqualityComparer<(string Host, IPAddress Address)>
+    {
+        public static readonly HostAddressComparer Instance = new();
+
+        public bool Equals((string Host, IPAddress Address) x, (string Host, IPAddress Address) y)
+            => string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase) &&
+               x.Address.Equals(y.Address);
+
+        public int GetHashCode((string Host, IPAddress Address) obj)
+            => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Host), obj.Address);
+    }
 
     public ConnectHealthStore(TimeSpan? entryTtl = null)
         => this.entryTtl = entryTtl ?? TimeSpan.FromMinutes(10);
@@ -67,7 +79,42 @@ sealed class ConnectHealthStore
         if (addresses.Count < 2)
             return addresses;
 
-        return addresses.OrderBy(x => Score((host, x), entries, now, ttl)).ToArray();
+        var count = addresses.Count;
+        var result = new IPAddress[count];
+        var rentedScores = count <= 32 ? null : System.Buffers.ArrayPool<long>.Shared.Rent(count);
+        Span<long> scores = rentedScores != null ? rentedScores.AsSpan(0, count) : stackalloc long[count];
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var address = addresses[i];
+                result[i] = address;
+                scores[i] = Score((host, address), entries, now, ttl);
+            }
+
+            // 稳定插入排序：保持相同分数(例如未知记录)的原始 DNS 顺序，同时避免 LINQ 分配
+            for (var i = 1; i < count; i++)
+            {
+                var currentScore = scores[i];
+                var currentAddress = result[i];
+                var j = i - 1;
+                while (j >= 0 && scores[j] > currentScore)
+                {
+                    scores[j + 1] = scores[j];
+                    result[j + 1] = result[j];
+                    j--;
+                }
+                scores[j + 1] = currentScore;
+                result[j + 1] = currentAddress;
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (rentedScores != null)
+                System.Buffers.ArrayPool<long>.Shared.Return(rentedScores);
+        }
     }
 
     static long Score((string Host, IPAddress Address) key, ConcurrentDictionary<(string Host, IPAddress Address), Entry> entries, long now, long ttl)

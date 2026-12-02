@@ -14,6 +14,11 @@ partial class WindowsPlatformServiceImpl : IDisposable
             {
                 // 释放托管状态(托管对象)
                 isLightOrDarkThemeWatch?.Dispose();
+                if (sessionEndingHandler != null)
+                {
+                    SystemEvents.SessionEnding -= sessionEndingHandler;
+                    sessionEndingHandler = null;
+                }
 
                 IOPath.TryDeleteCacheSubDir(CacheTempDirName);
 

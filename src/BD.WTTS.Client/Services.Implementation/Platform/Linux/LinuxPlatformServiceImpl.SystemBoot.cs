@@ -6,23 +6,44 @@ partial class LinuxPlatformServiceImpl
 {
     async void IPlatformService.SystemShutdown(int waitSecond)
     {
-        await Task.Delay(waitSecond);
-        RunShell(nameof(IPlatformService.SystemShutdown),
-            $"echo \"{SystemUserPassword}\" | sudo shutdown -h now");
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            RunShell(nameof(IPlatformService.SystemShutdown),
+                $"echo \"{SystemUserPassword}\" | sudo shutdown -h now");
+        }
+        catch (Exception e)
+        {
+            e.LogAndShowT(TAG, msg: $"{nameof(IPlatformService.SystemShutdown)} fail.");
+        }
     }
 
     async void IPlatformService.SystemSleep(int waitSecond)
     {
-        await Task.Delay(waitSecond);
-        RunShell(nameof(IPlatformService.SystemSleep),
-            $"echo \"{SystemUserPassword}\" | sudo sh -c \" echo mem > /sys/pwoer/state\"");
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            RunShell(nameof(IPlatformService.SystemSleep),
+                $"echo \"{SystemUserPassword}\" | sudo sh -c \" echo mem > /sys/power/state\"");
+        }
+        catch (Exception e)
+        {
+            e.LogAndShowT(TAG, msg: $"{nameof(IPlatformService.SystemSleep)} fail.");
+        }
     }
 
     async void IPlatformService.SystemHibernate(int waitSecond)
     {
-        await Task.Delay(waitSecond);
-        RunShell(nameof(IPlatformService.SystemHibernate),
-            $"echo \"{SystemUserPassword}\" | sudo sh -c \" echo disk > /sys/pwoer/state\"");
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            RunShell(nameof(IPlatformService.SystemHibernate),
+                $"echo \"{SystemUserPassword}\" | sudo sh -c \" echo disk > /sys/power/state\"");
+        }
+        catch (Exception e)
+        {
+            e.LogAndShowT(TAG, msg: $"{nameof(IPlatformService.SystemHibernate)} fail.");
+        }
     }
 
     static string RunShell(string shellCallName, string shell)

@@ -6,7 +6,7 @@ namespace BD.WTTS.Services.Implementation;
 /// <summary>
 /// 生命周期的 Key
 /// </summary>
-readonly record struct LifeTimeKey
+readonly struct LifeTimeKey : IEquatable<LifeTimeKey>
 {
     /// <summary>
     /// 域名
@@ -23,4 +23,13 @@ readonly record struct LifeTimeKey
         Domain = domain;
         DomainConfig = domainConfig;
     }
+
+    public bool Equals(LifeTimeKey other)
+        => string.Equals(Domain, other.Domain, StringComparison.OrdinalIgnoreCase) &&
+           EqualityComparer<IDomainConfig>.Default.Equals(DomainConfig, other.DomainConfig);
+
+    public override bool Equals(object? obj) => obj is LifeTimeKey other && Equals(other);
+
+    public override int GetHashCode()
+        => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(Domain), DomainConfig);
 }

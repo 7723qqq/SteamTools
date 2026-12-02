@@ -42,7 +42,8 @@ partial class WindowsPlatformServiceImpl
         var major = Environment.OSVersion.Version.Major;
         if (major < 10 || (major == 10 && Environment.OSVersion.Version.Build < 18282)) return;
 
-        var currentUser = WindowsIdentity.GetCurrent()?.User;
+        using var identity = WindowsIdentity.GetCurrent();
+        var currentUser = identity?.User;
         if (currentUser == null) return;
 
         try

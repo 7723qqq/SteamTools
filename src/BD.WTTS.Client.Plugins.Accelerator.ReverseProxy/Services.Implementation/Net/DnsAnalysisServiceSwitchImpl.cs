@@ -123,7 +123,10 @@ sealed class DnsAnalysisServiceSwitchImpl : IDnsAnalysisService
     }
 
     public void InvalidateDns(string host)
-        => dnsDohAnalysisService.InvalidateDns(host);
+    {
+        dnsDohAnalysisService.InvalidateDns(host);
+        dnsAnalysisServiceImpl.InvalidateDns(host);
+    }
 
     public void ClearDnsCache()
     {

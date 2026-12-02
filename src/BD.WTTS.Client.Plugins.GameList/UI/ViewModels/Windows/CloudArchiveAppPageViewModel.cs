@@ -40,10 +40,7 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
 
         if (SteamConnectService.Current.IsConnectToSteam == false)
         {
-            MessageBox.ShowAsync(Strings.Achievement_Warning_1, Title, MessageBox.Button.OK).ContinueWith(s =>
-            {
-                EnforceClose();
-            }).Wait();
+            _ = NotifyNotConnectedAndCloseAsync();
         }
 
         DownloadFile = ReactiveCommand.Create<SteamRemoteFile>(async remoteFile =>
@@ -82,14 +79,15 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
                 }
             }
         });
-        _CloudArchivewSourceList = new SourceList<SteamRemoteFile>();
+        _CloudArchivewSourceList = new SourceList<SteamRemoteFile>().AddTo(this);
 
         _CloudArchivewSourceList
             .Connect()
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Sort(SortExpressionComparer<SteamRemoteFile>.Descending(x => x.Timestamp).ThenByAscending(x => x.Name))
             .Bind(out _CloudArchivews)
-            .Subscribe(_ => this.RaisePropertyChanged(nameof(CloudArchivewCountStr)));
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(CloudArchivewCountStr)))
+            .AddTo(this);
 
         AppId = appid;
         string name = ISteamworksLocalApiService.Instance.GetAppData((uint)appid, "name");
@@ -112,7 +110,6 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
                 _CloudArchivewSourceList.AddRange(results);
             IsLoading = false;
         }
-        _CloudArchivewSourceList.Items.Sum(x => x.Size);
         ISteamworksLocalApiService.Instance.GetCloudArchiveQuota(out var totalBytes, out var availBytes);
         TotalQutoa = (int)(totalBytes / 1024 / 1024);
         UsedQutoa = (int)(_CloudArchivewSourceList.Items.Sum(x => x.Size) / 1024 / 1024);
@@ -120,51 +117,73 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
 
     public async void ClearAllFiles()
     {
-        var result = await MessageBox.ShowAsync(Strings.GameList_CloudArchiveDeleteAllTip, Title, MessageBox.Button.OKCancel);
-        if (result.IsOK())
+        try
         {
-            foreach (var file in _CloudArchivewSourceList.Items)
+            var result = await MessageBox.ShowAsync(Strings.GameList_CloudArchiveDeleteAllTip, Title, MessageBox.Button.OKCancel);
+            if (result.IsOK())
             {
-                file.Delete();
+                foreach (var file in _CloudArchivewSourceList.Items)
+                {
+                    file.Delete();
+                }
+                RefreshList();
             }
-            RefreshList();
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(CloudArchiveAppPageViewModel));
         }
     }
 
     public async void UploadFile()
     {
-        var result = await FilePicker2.PickMultipleAsync(new PickOptions
+        try
         {
-            PickerTitle = "",
-        });
-
-        if (result != null)
-        {
-            foreach (var f in result)
+            var result = await FilePicker2.PickMultipleAsync(new PickOptions
             {
-                var file = new SteamRemoteFile(f.FileName.ToLowerInvariant());
+                PickerTitle = "",
+            });
 
-                try
+            if (result != null)
+            {
+                foreach (var f in result)
                 {
-                    byte[] data = File.ReadAllBytes(f.FullPath);
-                    if (!file.WriteAllBytes(data))
+                    var file = new SteamRemoteFile(f.FileName.ToLowerInvariant());
+
+                    try
                     {
-                        throw new IOException("Upload File Write Failed");
+                        byte[] data = await File.ReadAllBytesAsync(f.FullPath);
+                        if (!file.WriteAllBytes(data))
+                        {
+                            throw new IOException("Upload File Write Failed");
+                        }
+                        Toast.Show(ToastIcon.Success, Strings.UploadSuccess);
                     }
-                    Toast.Show(ToastIcon.Success, Strings.UploadSuccess);
-                }
-                catch (IOException)
-                {
-                    Toast.Show(ToastIcon.Error, Strings.UploadFailed);
+                    catch (IOException)
+                    {
+                        Toast.Show(ToastIcon.Error, Strings.UploadFailed);
+                    }
                 }
             }
-        }
 
-        RefreshList();
+            RefreshList();
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(CloudArchiveAppPageViewModel));
+        }
     }
 
-    void EnforceClose()
+    async Task NotifyNotConnectedAndCloseAsync()
     {
-        Process.GetCurrentProcess().Kill();
+        try
+        {
+            await MessageBox.ShowAsync(Strings.Achievement_Warning_1, Title, MessageBox.Button.OK);
+            Close(false);
+        }
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(CloudArchiveAppPageViewModel));
+        }
     }
 }

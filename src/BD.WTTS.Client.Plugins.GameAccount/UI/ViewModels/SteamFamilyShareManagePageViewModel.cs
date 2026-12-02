@@ -78,28 +78,32 @@ public sealed partial class SteamFamilyShareManagePageViewModel : WindowViewMode
 
     public async void Refresh_Cash()
     {
-        var accountRemarks = GameAccountSettings.AccountRemarks.Value;
-
-        foreach (var item in AuthorizedList)
+        try
         {
-            var temp = await webApiService.GetUserInfo(item.SteamId64_Int);
-            item.SteamID = temp.SteamID;
-            //item.SteamNickName = temp.SteamNickName ?? item.AccountName ?? item.SteamId3_Int.ToString();
-            item.AvatarIcon = temp.AvatarIcon;
-            item.AvatarMedium = temp.AvatarMedium;
-            //item.MiniProfile = temp.MiniProfile;
+            var accountRemarks = GameAccountSettings.AccountRemarks.Value;
+            var items = AuthorizedList.ToArray();
+            if (items.Length == 0)
+                return;
 
-            //if (item.MiniProfile != null && !string.IsNullOrEmpty(item.MiniProfile.AnimatedAvatar))
-            //{
-            //    item.AvatarMedium = item.MiniProfile.AnimatedAvatar;
-            //}
+            await Parallel.ForEachAsync(items, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (item, _) =>
+            {
+                var temp = await webApiService.GetUserInfo(item.SteamId64_Int).ConfigureAwait(false);
+                await MainThread2.InvokeOnMainThreadAsync(() =>
+                {
+                    item.SteamID = temp.SteamID;
+                    item.AvatarIcon = temp.AvatarIcon;
+                    item.AvatarMedium = temp.AvatarMedium;
 
-            if (accountRemarks?.TryGetValue("Steam-" + item.SteamId64_Int, out var remark) == true &&
-                 !string.IsNullOrEmpty(remark))
-                item.Remark = remark;
+                    if (accountRemarks?.TryGetValue("Steam-" + item.SteamId64_Int, out var remark) == true &&
+                         !string.IsNullOrEmpty(remark))
+                        item.Remark = remark;
+                });
+            });
         }
-
-        //AuthorizedList.Refresh();
+        catch (Exception ex)
+        {
+            ex.LogAndShowT(nameof(SteamFamilyShareManagePageViewModel));
+        }
     }
 
     public async void OpenUserProfileUrl(AuthorizedDevice user)

@@ -92,41 +92,51 @@ public sealed partial class PlatformAccount
 
         Task2.InBackground(async () =>
         {
-            HasLoadedUsers = false;
-            UsersLoadException = null;
-            IsLoading = true;
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                HasLoadedUsers = false;
+                UsersLoadException = null;
+                IsLoading = true;
+            });
             var loadedSteamPath = IsSteamPlatform ? ExePath : null;
             try
             {
-                Accounts.Clear();
                 var users = await platformSwitcher.GetUsers(this, () =>
                 {
-                    if (Accounts.Any_Nullable())
-                        foreach (var user in Accounts)
-                        {
-                            if (user is SteamAccount su)
+                    MainThread2.BeginInvokeOnMainThread(() =>
+                    {
+                        if (Accounts.Any_Nullable())
+                            foreach (var user in Accounts)
                             {
-                                su.RaisePropertyChanged(nameof(su.ImagePath));
-                                su.RaisePropertyChanged(nameof(su.AvatarFramePath));
+                                if (user is SteamAccount su)
+                                {
+                                    su.RaisePropertyChanged(nameof(su.ImagePath));
+                                    su.RaisePropertyChanged(nameof(su.AvatarFramePath));
+                                }
                             }
-                        }
+                    });
                 });
 
                 if (!IsSteamPlatform || string.Equals(loadedSteamPath, ExePath, StringComparison.Ordinal))
                 {
-                    if (users.Any_Nullable())
-                        Accounts = new ObservableCollection<IAccount>(users.OrderByDescending(x => x.LastLoginTime));
-                    HasLoadedUsers = true;
+                    var ordered = users.Any_Nullable()
+                        ? new ObservableCollection<IAccount>(users.OrderByDescending(x => x.LastLoginTime))
+                        : new ObservableCollection<IAccount>();
+                    await MainThread2.InvokeOnMainThreadAsync(() =>
+                    {
+                        Accounts = ordered;
+                        HasLoadedUsers = true;
+                    });
                 }
             }
             catch (Exception ex)
             {
-                UsersLoadException = ex;
+                await MainThread2.InvokeOnMainThreadAsync(() => UsersLoadException = ex);
                 ex.LogAndShowT(nameof(PlatformAccount));
             }
             finally
             {
-                IsLoading = false;
+                await MainThread2.InvokeOnMainThreadAsync(() => IsLoading = false);
                 Volatile.Write(ref loadingUsers, 0);
                 if (IsSteamPlatform && !string.Equals(loadedSteamPath, ExePath, StringComparison.Ordinal))
                     LoadUsers();
@@ -152,13 +162,16 @@ public sealed partial class PlatformAccount
         var gear = new[] { 512, 256, 128, 96, 64, 48, 32, 24, 16 };
         using var avatarImgBitmap = await Decode(acc.AvatarMedium);
         var iconSize = GetImgResolutionPower(Math.Min(avatarImgBitmap.Width, avatarImgBitmap.Height), gear);
-        using var fBitmap = DrawIcon(avatarImgBitmap, SKBitmap.Decode(IApplication.Login_512), iconSize.Max());
-        SKBitmap[]? bitmaps = new[] { fBitmap }.Concat(iconSize.Where(x => x != iconSize.Max())
-            .Select(x => fBitmap.Resize(new SKSizeI { Height = x, Width = x }, SKSamplingOptions.Default)))
+        using var loginOverlayBitmap = SKBitmap.Decode(IApplication.Login_512);
+        using var fBitmap = DrawIcon(avatarImgBitmap, loginOverlayBitmap, iconSize.Max());
+        SKBitmap[]? extraBitmaps = iconSize.Where(x => x != iconSize.Max())
+            .Select(x => fBitmap.Resize(new SKSizeI { Height = x, Width = x }, SKSamplingOptions.Default))
             .ToArray();
+        SKBitmap[] bitmaps = new[] { fBitmap }.Concat(extraBitmaps).ToArray();
         try
         {
-            var localCachePath = Path.Combine(PlatformLoginCache, acc.AccountName!, "Icon");
+            var safeAccName = IOPath.CleanPathIlegalCharacter(acc.AccountName ?? acc.AccountId) ?? "default";
+            var localCachePath = Path.Combine(PlatformLoginCache, safeAccName, "Icon");
             IOPath.DirTryDelete(localCachePath);
             Directory.CreateDirectory(localCachePath);
 
@@ -168,9 +181,10 @@ public sealed partial class PlatformAccount
                 IcoEncoder.Encode(fs, bitmaps);
                 fs.Flush();
             }
+            var safeShortcutName = IOPath.CleanPathIlegalCharacter(acc.DisplayName ?? acc.AccountName ?? acc.AccountId ?? "Account");
             var deskTopPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                $"{acc.DisplayName ?? acc.AccountName ?? acc.AccountId}.lnk");
+                $"{safeShortcutName}.lnk");
 
             var processPath = Environment.ProcessPath;
             processPath.ThrowIsNull();
@@ -191,8 +205,8 @@ public sealed partial class PlatformAccount
         }
         finally
         {
-            if (bitmaps != null)
-                bitmaps.ForEach(x => x.Dispose());
+            foreach (var b in extraBitmaps)
+                b.Dispose();
         }
         }
         catch (Exception ex)
@@ -241,9 +255,11 @@ public sealed partial class PlatformAccount
         using SKCanvas canvas = new(avatarImgBitmap);
         using SKPaint paint = new();
         using var resizedOriginal = originalBitmap.Resize(new SKSizeI(iconSize, iconSize), SKSamplingOptions.Default);
-        canvas.DrawBitmap(resizedOriginal, new SKRect(0, 0, iconSize, iconSize), paint);
+        using var originalImage = SKImage.FromBitmap(resizedOriginal);
+        canvas.DrawImage(originalImage, new SKRect(0, 0, iconSize, iconSize), SKSamplingOptions.Default, paint);
 
-        canvas.DrawBitmap(resizedLoginIcon, new SKRect(0, 0, resizedLoginIcon.Width, resizedLoginIcon.Height));
+        using var loginImage = SKImage.FromBitmap(resizedLoginIcon);
+        canvas.DrawImage(loginImage, new SKRect(0, 0, resizedLoginIcon.Width, resizedLoginIcon.Height), SKSamplingOptions.Default);
         return avatarImgBitmap;
     }
 

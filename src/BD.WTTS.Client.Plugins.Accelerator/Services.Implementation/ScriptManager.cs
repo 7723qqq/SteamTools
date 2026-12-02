@@ -37,52 +37,110 @@ public sealed class ScriptManager : GeneralHttpClientFactory, IScriptManager
         this.csc = csc;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    Task<T?> GetAsync<T>(string requestUri, string accept = MediaTypeNames.JSON, CancellationToken cancellationToken = default) where T : notnull
+    async Task<string?> GetStringAsync(string requestUri, string accept = MediaTypeNames.JSON, CancellationToken cancellationToken = default)
     {
-        var client = CreateClient(null, HttpHandlerCategory.Default);
-        return client.GetAsync<T>(logger, requestUri, accept,
-            cancellationToken: cancellationToken, userAgent: http_helper.UserAgent);
+        if (!String2.IsHttpUrl(requestUri))
+            return null;
+        try
+        {
+            var client = CreateClient(null, HttpHandlerCategory.Default);
+            using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+            request.Headers.Accept.ParseAdd(accept);
+            if (!string.IsNullOrEmpty(http_helper.UserAgent))
+                request.Headers.UserAgent.ParseAdd(http_helper.UserAgent);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                return null;
+            return await response.Content.ReadAsStringAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "GetStringAsync fail, requestUri: {RequestUri}", requestUri);
+            return null;
+        }
     }
 
     public async Task<ScriptDTO?> ReadScriptAsync(string path)
     {
-
         var content = await File.ReadAllTextAsync(path);
         if (!string.IsNullOrEmpty(content))
         {
             var userScript = content.Substring("==UserScript==", "==/UserScript==");
             if (!string.IsNullOrEmpty(userScript))
             {
+                string? name = null, version = null, describe = null, author = null, homepage = null, download = null, update = null;
+                List<string>? excludes = null, requires = null, matches = null, includes = null;
+                var hasGrant = false;
+
+                var span = userScript.AsSpan();
+                while (!span.IsEmpty)
+                {
+                    var lineEnd = span.IndexOf('\n');
+                    ReadOnlySpan<char> line;
+                    if (lineEnd >= 0)
+                    {
+                        line = span[..lineEnd];
+                        span = span[(lineEnd + 1)..];
+                    }
+                    else
+                    {
+                        // 与原正则 (?=\n) 行为一致：无换行结尾时不匹配最后一段
+                        break;
+                    }
+
+                    var atIndex = line.IndexOf('@');
+                    if (atIndex < 0)
+                        continue;
+
+                    var tag = line[atIndex..];
+                    if (TryExtractTag(tag, "@Name", out var val)) name ??= val;
+                    else if (TryExtractTag(tag, "@Version", out val)) version ??= val;
+                    else if (TryExtractTag(tag, "@Description", out val)) describe ??= val;
+                    else if (TryExtractTag(tag, "@Author", out val)) author ??= val;
+                    else if (TryExtractTag(tag, "@HomepageURL", out val)) homepage ??= val;
+                    else if (TryExtractTag(tag, $"@{DownloadURL}", out val)) download ??= val;
+                    else if (TryExtractTag(tag, $"@{UpdateURL}", out val)) update ??= val;
+                    else if (TryExtractTag(tag, $"@{Exclude}", out val)) (excludes ??= new()).Add(val);
+                    else if (TryExtractTag(tag, $"@{Grant}", out _)) hasGrant = true;
+                    else if (TryExtractTag(tag, $"@{Require}", out val)) (requires ??= new()).Add(val);
+                    else if (TryExtractTag(tag, "@Match", out val)) (matches ??= new()).Add(val);
+                    else if (TryExtractTag(tag, $"@{Include}", out val)) (includes ??= new()).Add(val);
+                }
+
+                var matchs = matches != null ? string.Join(ApiConstants.GeneralSeparator, matches) : string.Empty;
+                var includesStr = includes != null ? string.Join(ApiConstants.GeneralSeparator, includes) : string.Empty;
                 var script = new ScriptDTO
                 {
                     FilePath = path,
-                    Content = content.Replace("</script>", "<\\/script>"),//不读取至 Content
-                    //Content = content.Replace("</script>", "<\\/script>").Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("\t", ""),
-                    Name = Regex.Match(userScript, string.Format(DescRegex, "@Name"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    //NameSpace = Regex.Matches(userScript, string.Format(DescRegex, $"@NameSpace"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true).ToArray(),
-                    Version = Regex.Match(userScript, string.Format(DescRegex, "@Version"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    Describe = Regex.Match(userScript, string.Format(DescRegex, "@Description"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    AuthorName = Regex.Match(userScript, string.Format(DescRegex, "@Author"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    SourceLink = Regex.Match(userScript, string.Format(DescRegex, "@HomepageURL"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    //SupportURL = Regex.Match(userScript, string.Format(DescRegex, $"@SupportURL"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    DownloadLink = Regex.Match(userScript, string.Format(DescRegex, $"@{DownloadURL}"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    UpdateLink = Regex.Match(userScript, string.Format(DescRegex, $"@{UpdateURL}"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true),
-                    ExcludeDomainNames = string.Join(ApiConstants.GeneralSeparator, Regex.Matches(userScript, string.Format(DescRegex, $"@{Exclude}"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true)),
-                    DependentGreasyForkFunction = Regex.Matches(userScript, string.Format(DescRegex, $"@{Grant}"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true).Any_Nullable(),
-                    RequiredJs = string.Join(ApiConstants.GeneralSeparator, Regex.Matches(userScript, string.Format(DescRegex, $"@{Require}"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true)),
+                    Content = content.Replace("</script>", "<\\/script>"),
+                    Name = name ?? string.Empty,
+                    Version = version ?? string.Empty,
+                    Describe = describe ?? string.Empty,
+                    AuthorName = author ?? string.Empty,
+                    SourceLink = homepage ?? string.Empty,
+                    DownloadLink = download ?? string.Empty,
+                    UpdateLink = update ?? string.Empty,
+                    ExcludeDomainNames = excludes != null ? string.Join(ApiConstants.GeneralSeparator, excludes) : string.Empty,
+                    DependentGreasyForkFunction = hasGrant,
+                    RequiredJs = requires != null ? string.Join(ApiConstants.GeneralSeparator, requires) : string.Empty,
+                    MatchDomainNames = string.IsNullOrEmpty(matchs) ? includesStr : matchs,
+                    Disable = false,
                 };
-                var matchs = string.Join(ApiConstants.GeneralSeparator, Regex.Matches(userScript, string.Format(DescRegex, $"@Match"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true));
-                var includes = string.Join(ApiConstants.GeneralSeparator, Regex.Matches(userScript, string.Format(DescRegex, $"@{Include}"), RegexOptions.IgnoreCase).GetValues(s => s.Success == true));
-                script.MatchDomainNames = string.IsNullOrEmpty(matchs) ? includes : matchs;
-                // 忽略脚本 Enable 启动标签默认启动
-                //var enable = Regex.Match(userScript, string.Format(DescRegex, "@Enable"), RegexOptions.IgnoreCase).GetValue(s => s.Success == true);
-                script.Disable = false;
-                //script.Enable = bool.TryParse(enable, out var e) && e;
                 return script;
             }
         }
         return null;
+
+        static bool TryExtractTag(ReadOnlySpan<char> tag, string prefix, out string value)
+        {
+            if (tag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                value = tag[prefix.Length..].ToString();
+                return true;
+            }
+            value = string.Empty;
+            return false;
+        }
     }
 
     public async Task<IApiRsp<ScriptDTO?>> AddScriptAsync(string filePath, ScriptDTO? oldInfo = null, bool isCompile = true, long? order = null, bool deleteFile = false, Guid? pid = null, bool ignoreCache = false)
@@ -259,7 +317,7 @@ public sealed class ScriptManager : GeneralHttpClientFactory, IScriptManager
                     {
                         try
                         {
-                            var scriptInfo = await GetAsync<string>(item);
+                            var scriptInfo = await GetStringAsync(item);
                             scriptContent.AppendLine(scriptInfo);
                         }
                         catch (Exception e)
@@ -519,7 +577,7 @@ public sealed class ScriptManager : GeneralHttpClientFactory, IScriptManager
 
     public async Task<IApiRsp<string?>> DownloadScriptAsync(string url)
     {
-        var scriptStr = await GetAsync<string>(url, MediaTypeNames.JS);
+        var scriptStr = await GetStringAsync(url, MediaTypeNames.JS);
         if (string.IsNullOrWhiteSpace(scriptStr))
         {
             logger.LogError("DownloadScript IsNullOrWhiteSpace, url: {url}", url);

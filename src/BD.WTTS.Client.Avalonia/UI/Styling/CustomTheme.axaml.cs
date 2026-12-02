@@ -13,7 +13,6 @@ public class CustomTheme : Styles, IResourceProvider
         ThemeVariant.Light);
 
     private readonly Uri? _baseUri;
-    private bool _hasLoaded;
 
     public static readonly StyledProperty<string> ModeProperty =
         AvaloniaProperty.Register<CustomTheme, string>(nameof(Mode), DarkModeString);
@@ -47,8 +46,6 @@ public class CustomTheme : Styles, IResourceProvider
         // When initializing, UseSystemTheme overrides any setting of RequestedTheme, this must be
         // explicitly disabled to enable setting the theme manually
         //ResolveThemeAndInitializeSystemResources();
-
-        _hasLoaded = true;
     }
 
     void ResolveThemeAndInitializeSystemResources()

@@ -52,15 +52,31 @@ internal partial class NetworkTestService : INetworkTestService
 
     #region Open/Upload/Download Speed Test
 
+    static readonly HttpClient sharedDefaultHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    });
+
+    static readonly HttpClient sharedDirectDohHttpClient = new(new SocketsHttpHandler
+    {
+        UseCookies = false,
+        UseProxy = false,
+        Proxy = HttpNoProxy.Instance,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    });
+
     public async Task<(bool Success, long? DelayMs)> TestOpenUrlAsync(string url, Func<HttpClient>? httpClientFunc = null, CancellationToken cancellationToken = default)
     {
-        using var testClient = httpClientFunc?.Invoke() ?? new HttpClient();
+        HttpClient? ownedClient = null;
+        var testClient = httpClientFunc != null ? (ownedClient = httpClientFunc()) : sharedDefaultHttpClient;
 
         Stopwatch watch = Stopwatch.StartNew();
 
         try
         {
-            var resp = await testClient.GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            using var resp = await testClient.GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken);
 
             watch.Stop();
 
@@ -71,6 +87,10 @@ internal partial class NetworkTestService : INetworkTestService
             Log.Error(nameof(NetworkTestService), ex, "测试打开 URL 异常");
             return (false, default);
         }
+        finally
+        {
+            ownedClient?.Dispose();
+        }
     }
 
     public async Task<(bool Success, double? Rate)> TestUploadSpeedAsync(
@@ -79,10 +99,8 @@ internal partial class NetworkTestService : INetworkTestService
             CancellationToken cancellationToken = default
         )
     {
-        using HttpClient testClient = new HttpClient();
-
         return await TestUploadSpeedCoreAsync(
-                () => testClient,
+                static () => sharedDefaultHttpClient,
                 BuildUploadContent,
                 uploadServerUrl,
                 uploadBytes,
@@ -101,9 +119,7 @@ internal partial class NetworkTestService : INetworkTestService
 
     public async Task<(bool Success, double? Rate)> TestDownloadSpeedAsync(string downloadUrl, CancellationToken cancellationToken = default)
     {
-        using HttpClient testClient = new HttpClient();
-
-        return await TestDownloadSpeedCoreAsync(downloadUrl, () => testClient, cancellationToken);
+        return await TestDownloadSpeedCoreAsync(downloadUrl, static () => sharedDefaultHttpClient, cancellationToken);
     }
 
     /// <summary>
@@ -126,14 +142,14 @@ internal partial class NetworkTestService : INetworkTestService
         if (string.IsNullOrWhiteSpace(uploadServerUrl))
             return (false, null);
 
-        var uploadContent = uploadContentFunc(uploadBytes);
+        using var uploadContent = uploadContentFunc(uploadBytes);
         try
         {
             var httpClient = httpClientFunc();
 
             Stopwatch watch = Stopwatch.StartNew();
 
-            var resp = await httpClient.PostAsync(uploadServerUrl, uploadContent, cancellationToken);
+            using var resp = await httpClient.PostAsync(uploadServerUrl, uploadContent, cancellationToken);
 
             resp.EnsureSuccessStatusCode();
 
@@ -157,21 +173,36 @@ internal partial class NetworkTestService : INetworkTestService
     /// <returns></returns>
     static async Task<(bool Success, double? Rate)> TestDownloadSpeedCoreAsync(string url, Func<HttpClient>? httpClientFunc = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFunc?.Invoke() ?? new HttpClient();
+        HttpClient? ownedClient = null;
+        var httpClient = httpClientFunc != null ? httpClientFunc() : sharedDefaultHttpClient;
 
         try
         {
             Stopwatch watch = Stopwatch.StartNew();
 
-            var resp = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var resp = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
             resp.EnsureSuccessStatusCode();
 
-            var bytesArray = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
+            long totalBytes = 0;
+            using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(65536);
+            try
+            {
+                int bytesRead;
+                while ((bytesRead = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+                {
+                    totalBytes += bytesRead;
+                }
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
 
             watch.Stop();
 
-            return (true, GetRate(bytesArray.Length, watch.Elapsed.TotalSeconds));
+            return (true, GetRate(totalBytes, watch.Elapsed.TotalSeconds));
         }
         catch (Exception ex)
         {
@@ -180,8 +211,7 @@ internal partial class NetworkTestService : INetworkTestService
         }
         finally
         {
-            if (httpClientFunc == null)
-                httpClient.Dispose();
+            ownedClient?.Dispose();
         }
     }
 
@@ -398,13 +428,6 @@ internal partial class NetworkTestService : INetworkTestService
         if (!Uri.TryCreate(dohServer, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new ArgumentException("DoH server must be an HTTPS URI.", nameof(dohServer));
 
-        using var handler = new HttpClientHandler
-        {
-            UseCookies = false,
-            UseProxy = false,
-            Proxy = HttpNoProxy.Instance,
-        };
-        using HttpClient client = new HttpClient(handler);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         using var request = new HttpRequestMessage(HttpMethod.Post, uri);
@@ -414,7 +437,7 @@ internal partial class NetworkTestService : INetworkTestService
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/dns-message");
 
         Stopwatch watch = Stopwatch.StartNew();
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token);
+        using var response = await sharedDirectDohHttpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token);
         watch.Stop();
@@ -462,6 +485,8 @@ internal partial class NetworkTestService : INetworkTestService
             for (int i = 0; i < QuestionCount; i++)
             {
                 Position = SkipName(origin, Position);
+                if (Position + 4 > origin.Length)
+                    throw new FormatException("DNS question section exceeds packet length.");
                 Position += 4; // 跳过类型
             }
 
@@ -475,37 +500,35 @@ internal partial class NetworkTestService : INetworkTestService
             for (int i = 0; i < recordCount; i++)
             {
                 position = ParseName(response, position, out var parsedName);
+                if (position + 10 > response.Length)
+                    throw new FormatException("DNS answer record header exceeds packet length.");
 
                 int @type = (response[position++] << 8) | response[position++];
                 int @class = (response[position++] << 8) | response[position++];
-                long ttl = (response[position++] << 24) | (response[position++] << 16) | (response[position++] << 8) | response[position++];
+                long ttl = ((uint)response[position++] << 24) | ((uint)response[position++] << 16) | ((uint)response[position++] << 8) | response[position++];
                 int dataLength = (response[position++] << 8) | response[position++];
+                if (dataLength < 0 || position + dataLength > response.Length)
+                    throw new FormatException("DNS answer record payload exceeds packet length.");
 
                 if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.A && dataLength == 4) // Type A (IPv4)
                 {
-                    var ipAddress = new byte[4];
-                    Array.Copy(response, position, ipAddress, 0, 4);
-
                     answers.Add(
                             new DnsQueryAnswerRecord.A(
                                     parsedName!,
                                     (DnsQueryAnswerRecord.DnsRecordType)@type,
                                     ttl,
-                                    new IPAddress(ipAddress)
+                                    new IPAddress(response.AsSpan(position, 4))
                                 )
                         );
                 }
                 else if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.AAAA && dataLength == 16) // Type AAAA (IPv6)
                 {
-                    var ipAddress = new byte[16];
-                    Array.Copy(response, position, ipAddress, 0, 16);
-
                     answers.Add(
                           new DnsQueryAnswerRecord.AAAA(
                                   parsedName!,
                                   (DnsQueryAnswerRecord.DnsRecordType)@type,
                                   ttl,
-                                  new IPAddress(ipAddress)
+                                  new IPAddress(response.AsSpan(position, 16))
                               )
                       );
                 }
@@ -550,30 +573,40 @@ internal partial class NetworkTestService : INetworkTestService
             int steps = 0;
 
             // 0表示结束
-            while (response[position] != 0)
+            while (true)
             {
+                if ((uint)position >= (uint)response.Length)
+                    throw new FormatException("DNS name exceeds packet length.");
+                byte labelLen = response[position];
+                if (labelLen == 0)
+                    break;
                 if (++steps > response.Length)
                     throw new FormatException("Invalid DNS name compression.");
                 // dns 协议 名称可能是 指针 或者 直接表示
                 // 如果大于等于 192 表示是指针开始
-                if (response[position] >= 192)
+                if (labelLen >= 192)
                 {
+                    if (position + 1 >= response.Length)
+                        throw new FormatException("Truncated DNS compression pointer.");
                     if (!isPointer)
                     {
                         originalPosition = position + 2;
                         isPointer = true;
                     }
                     // 因为 00111111 可以忽略前两位 用 0x3F 掩码获取指针
-                    int pointer = ((response[position] & 0x3F) << 8) | response[position + 1];
+                    int pointer = ((labelLen & 0x3F) << 8) | response[position + 1];
+                    if ((uint)pointer >= (uint)response.Length)
+                        throw new FormatException("Out-of-bounds DNS compression pointer.");
                     position = pointer;
                 }
                 else
                 {
-                    int length = response[position];
                     position++;
-                    nameBuilder.Append(Encoding.ASCII.GetString(response, position, length));
-                    position += length;
-                    if (response[position] != 0)
+                    if (position + labelLen > response.Length)
+                        throw new FormatException("DNS label exceeds packet length.");
+                    nameBuilder.Append(Encoding.ASCII.GetString(response, position, labelLen));
+                    position += labelLen;
+                    if (position < response.Length && response[position] != 0)
                     {
                         nameBuilder.Append('.');
                     }
@@ -595,16 +628,24 @@ internal partial class NetworkTestService : INetworkTestService
 
         private static int SkipName(byte[] response, int position)
         {
-            if (response[position] >= 192)
+            int steps = 0;
+            while (true)
             {
-                return position + 2; // Name is a pointer
+                if ((uint)position >= (uint)response.Length)
+                    throw new FormatException("DNS name exceeds packet length.");
+                byte len = response[position];
+                if (len == 0)
+                    return position + 1;
+                if (len >= 192)
+                {
+                    if (position + 1 >= response.Length)
+                        throw new FormatException("Truncated DNS compression pointer.");
+                    return position + 2; // Name is a pointer
+                }
+                if (++steps > response.Length)
+                    throw new FormatException("Invalid DNS name compression.");
+                position += len + 1;
             }
-
-            while (response[position] != 0)
-            {
-                position += response[position] + 1;
-            }
-            return position + 1;
         }
 
         public IEnumerable<IPAddress> GetAddresses()
@@ -641,6 +682,8 @@ internal partial class NetworkTestService : INetworkTestService
         public DnsQueryUdpRequest(byte[] origin)
         {
             _origin = origin;
+            if (origin.Length < 12)
+                throw new FormatException("DNS packet is shorter than 12-byte header.");
 
             Position = default;
             QueryId = (ushort)((origin[Position++] << 8) | origin[Position++]);
@@ -803,28 +846,29 @@ internal partial class NetworkTestService : INetworkTestService
     {
         public override DnsQueryAnswerRecord? Read(ref Utf8JsonReader reader, Type typeToConvert, SystemTextJsonSerializerOptions options)
         {
-            if (typeToConvert == typeof(DnsQueryAnswerRecord))
+            if (typeToConvert == typeof(DnsQueryAnswerRecord) && reader.TokenType == JsonTokenType.StartObject)
             {
-                if (reader.TokenType == JsonTokenType.StartObject)
+                using var json = JsonDocument.ParseValue(ref reader);
+                var root = json.RootElement;
+
+                if (root.TryGetProperty("type", out var typeElement))
                 {
-                    var json = JsonDocument.ParseValue(ref reader);
+                    var type = typeElement.GetInt32();
+                    var name = root.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? string.Empty : string.Empty;
+                    var ttl = root.TryGetProperty("TTL", out var ttlElement) && ttlElement.TryGetInt64(out var ttlValue) ? ttlValue : 0L;
+                    var data = root.TryGetProperty("data", out var dataElement) ? dataElement.GetString() : null;
 
-                    if (json.RootElement.TryGetProperty("type", out var typeElement))
+                    if (type == (int)DnsQueryAnswerRecord.DnsRecordType.A && !string.IsNullOrWhiteSpace(data))
                     {
-                        var type = typeElement.GetInt32();
-
-                        if (type == (int)DnsQueryAnswerRecord.DnsRecordType.A)
-                        {
-                            return json.RootElement.Deserialize<DnsQueryAnswerRecord.A>();
-                        }
-                        else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.AAAA)
-                        {
-                            return json.RootElement.Deserialize<DnsQueryAnswerRecord.AAAA>();
-                        }
-                        else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.CNAME)
-                        {
-                            return json.RootElement.Deserialize<DnsQueryAnswerRecord.CName>();
-                        }
+                        return new DnsQueryAnswerRecord.A(name, DnsQueryAnswerRecord.DnsRecordType.A, ttl, IPAddress.Parse(data));
+                    }
+                    else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.AAAA && !string.IsNullOrWhiteSpace(data))
+                    {
+                        return new DnsQueryAnswerRecord.AAAA(name, DnsQueryAnswerRecord.DnsRecordType.AAAA, ttl, IPAddress.Parse(data));
+                    }
+                    else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.CNAME)
+                    {
+                        return new DnsQueryAnswerRecord.CName(name, DnsQueryAnswerRecord.DnsRecordType.CNAME, ttl, data ?? string.Empty);
                     }
                 }
             }

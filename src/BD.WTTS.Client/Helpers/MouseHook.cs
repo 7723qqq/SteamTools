@@ -9,6 +9,7 @@ static partial class MouseHook
 {
     static PInvoke.User32.SafeHookHandle? _mouseHookHandle;
     static PInvoke.User32.WindowsHookDelegate? _mouseDelegate;
+    static readonly object _hookLock = new();
 
     static event MouseUpEventHandler? MouseUp;
 
@@ -16,14 +17,21 @@ static partial class MouseHook
     {
         add
         {
-            Subscribe();
-            MouseUp += value;
+            lock (_hookLock)
+            {
+                Subscribe();
+                MouseUp += value;
+            }
         }
 
         remove
         {
-            MouseUp -= value;
-            Unsubscribe();
+            lock (_hookLock)
+            {
+                MouseUp -= value;
+                if (MouseUp == null)
+                    Unsubscribe();
+            }
         }
     }
 
@@ -41,10 +49,10 @@ static partial class MouseHook
     {
         if (_mouseHookHandle == null)
         {
-            var currentProcessMainModuleName = Process.GetCurrentProcess().MainModule?.ModuleName;
+            using var currentProcess = Process.GetCurrentProcess();
+            var currentProcessMainModuleName = currentProcess.MainModule?.ModuleName;
             if (string.IsNullOrWhiteSpace(currentProcessMainModuleName)) throw new ArgumentNullException(nameof(currentProcessMainModuleName));
             _mouseDelegate = MouseHookProc;
-            PInvoke.User32.SafeHookHandle d;
             _mouseHookHandle = PInvoke.User32.SetWindowsHookEx(PInvoke.User32.WindowsHookType.WH_MOUSE_LL,
                 _mouseDelegate,
                 PInvoke.Kernel32.GetModuleHandle(currentProcessMainModuleName),

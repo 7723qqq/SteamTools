@@ -87,15 +87,16 @@ sealed class HttpLocalRequestMiddleware
             return false;
 
         var prefix = IReverseProxyService.Constants.InjectScriptPathPrefix;
-        if (!pathValue.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        var span = pathValue.AsSpan();
+        if (!span.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var idPart = pathValue[prefix.Length..];
+        var idPart = span[prefix.Length..];
         if (!idPart.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
             return false;
 
         idPart = idPart[..^3];
-        return int.TryParse(idPart, out localId) && localId > 0;
+        return int.TryParse(idPart, NumberStyles.None, CultureInfo.InvariantCulture, out localId) && localId > 0;
     }
 
     async Task HandleScriptRequestAsync(HttpContext context, int lid)
@@ -178,19 +179,19 @@ sealed class HttpLocalRequestMiddleware
             {
                 var method = context.Request.Method;
                 var hasReqContent = !HttpMethods.IsGet(method) && context.Request.ContentLength > 0;
-                var req = new HttpRequestMessage
+                using var req = new HttpRequestMessage
                 {
                     RequestUri = requestUri,
                     Method = methodObj,
                     Content = hasReqContent ? new StreamContent(context.Request.Body) : null,
                 };
+                const string suffix = "-steamtool";
                 foreach (var item in context.Request.Headers)
                 {
-                    var headers = item.Key.ToLower();
-                    if (headers.EndsWith("-steamtool"))
+                    if (item.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                     {
-
-                        if (headers.Equals("cookie", StringComparison.OrdinalIgnoreCase))
+                        var headerName = item.Key[..^suffix.Length];
+                        if (headerName.Equals("cookie", StringComparison.OrdinalIgnoreCase))
                         {
                             CookieHttpClient.CookieContainer.Add(new Cookie
                             {
@@ -199,12 +200,12 @@ sealed class HttpLocalRequestMiddleware
                                 Value = item.Value
                             });
                         }
-                        if (headers.Equals("referer", StringComparison.OrdinalIgnoreCase))
+                        if (headerName.Equals("referer", StringComparison.OrdinalIgnoreCase))
                         {
                             var refererUri = new Uri(item.Value.ToString());
                             req.Headers.Referrer = refererUri;
                         }
-                        req.Headers.TryAddWithoutValidation(item.Key.TrimEnd("-steamtool"), (IEnumerable<string?>)item.Value);
+                        req.Headers.TryAddWithoutValidation(headerName, (IEnumerable<string?>)item.Value);
                     }
                 }
                 req.Headers.UserAgent.ParseAdd(context.Request.Headers.UserAgent);
@@ -213,7 +214,7 @@ sealed class HttpLocalRequestMiddleware
                     req.Content!.Headers.ContentType = MediaTypeHeaderValue.Parse(context.Request.ContentType.ThrowIsNull());
                     req.Content.Headers.ContentLength = context.Request.ContentLength;
                 }
-                var rsp = await HttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted).ConfigureAwait(false);
+                using var rsp = await HttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted).ConfigureAwait(false);
                 if (rsp.IsSuccessStatusCode && rsp.Content != null)
                 {
                     context.Response.StatusCode = StatusCodes.Status200OK;

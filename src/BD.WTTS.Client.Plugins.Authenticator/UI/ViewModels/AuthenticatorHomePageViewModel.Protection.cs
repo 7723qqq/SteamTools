@@ -50,7 +50,7 @@ public sealed partial class AuthenticatorHomePageViewModel
     public string VaultProtectionSummary => WindowsHelloEnabled ? Strings.Auth_VaultHelloSummary
         : HasPasswordEncrypt ? Strings.Auth_VaultPasswordSummary : Strings.Auth_VaultNoLockSummary;
 
-    public void Initialize() => _ = LoadVaultAsync();
+    public override void Initialize() => _ = LoadVaultAsync();
 
     public Task UnlockVaultAsync() => LoadVaultAsync(unlock: true);
 

@@ -138,12 +138,13 @@ public interface ISettings<TSettings> : ISettings where TSettings : class, ISett
     static TSettings Deserialize(Stream utf8Json)
         => SJsonSerializer.Deserialize(utf8Json, TSettings.JsonTypeInfo) ?? new();
 
-    sealed class OptionsMonitor : IOptionsMonitor<TSettings>, IOptions<TSettings>
+    sealed class OptionsMonitor : IOptionsMonitor<TSettings>, IOptions<TSettings>, IDisposable
     {
         TSettings settings;
         readonly string settingsFileName;
         readonly string settingsFilePath;
         readonly PhysicalFileProvider fileProvider;
+        bool disposed;
 
         public OptionsMonitor(string settingsFilePath, TSettings? settings = default)
         {
@@ -153,6 +154,13 @@ public interface ISettings<TSettings> : ISettings where TSettings : class, ISett
             this.settings = settings ?? ISettings.Deserialize<TSettings>(settingsFilePath) ?? new();
             fileProvider = new(settingsDirPath);
             settingsFileName = Path.GetFileName(settingsFilePath);
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            fileProvider.Dispose();
         }
 
         TSettings IOptionsMonitor<TSettings>.CurrentValue => settings;
@@ -379,13 +387,18 @@ internal static class SettingsExtensions
                                         FileAccess.Write,
                                         FileShare.ReadWrite | FileShare.Delete);
                     }
+#if DEBUG
                     catch (Exception ex)
                     {
-#if DEBUG
                         Console.WriteLine(ex);
-#endif
                         return default;
                     }
+#else
+                    catch
+                    {
+                        return default;
+                    }
+#endif
                 }
 
                 try
@@ -397,28 +410,43 @@ internal static class SettingsExtensions
                         File.Move(settingsFilePath, settingsFilePath2, true);
                     }
                 }
+#if DEBUG
                 catch (Exception ex)
                 {
-#if DEBUG
                     Console.WriteLine("bak settings file fail, ex: " + ex);
-#endif
                 }
+#else
+                catch
+                {
+                }
+#endif
 
                 Policy.Handle<Exception>().Retry(3).Execute(() =>
                 {
                     var dirPath = Path.GetDirectoryName(settingsFilePath);
                     if (dirPath != null) IOPath.DirCreateByNotExists(dirPath);
-                    using var writeStream = OpenOrCreate(settingsFilePath);
-                    if (writeStream == null)
+                    var tempFilePath = $"{settingsFilePath}.{Environment.ProcessId}.tmp";
+                    try
                     {
-                        using var memoryStream = new MemoryStream();
-                        Save_____(settings, memoryStream);
-                        var bytes = memoryStream.ToByteArray();
-                        File.WriteAllBytes(settingsFilePath, bytes);
+                        using (var writeStream = OpenOrCreate(tempFilePath))
+                        {
+                            if (writeStream == null)
+                            {
+                                using var memoryStream = new MemoryStream();
+                                Save_____(settings, memoryStream);
+                                var bytes = memoryStream.ToByteArray();
+                                File.WriteAllBytes(tempFilePath, bytes);
+                            }
+                            else
+                            {
+                                Save_____(settings, writeStream);
+                            }
+                        }
+                        File.Move(tempFilePath, settingsFilePath, overwrite: true);
                     }
-                    else
+                    finally
                     {
-                        Save_____(settings, writeStream);
+                        IOPath.FileTryDelete(tempFilePath);
                     }
                 });
 

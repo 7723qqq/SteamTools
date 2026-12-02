@@ -42,7 +42,7 @@ public sealed class IcoTest
                 FileAccess.ReadWrite,
                 FileShare.ReadWrite | FileShare.Delete);
             IcoEncoder.Encode(fs, logoBitmaps);
-            TestContext.WriteLine(savePath);
+            TestContext.Out.WriteLine(savePath);
         }
         finally
         {
@@ -67,10 +67,10 @@ public sealed class IcoTest
         using var gameBitmap = SKBitmap.Decode(gameicoPath);
 
         var gear = new[] { 512, 256, 128, 96, 64, 48, 32, 24, 16 };
-        var saveDirPath = Path.Combine(assemblyDir, "avatars");
-        IOPath.DirCreateByNotExists(saveDirPath);
+        var files = imgDirInfo.GetFiles();
+        Assert.That(files, Is.Not.Empty);
 
-        foreach (var img in imgDirInfo.GetFiles())
+        foreach (var img in files)
         {
             SKBitmap[]? bitmaps = null;
             using var imgBitmap = SKBitmap.Decode(img.FullName);
@@ -82,15 +82,14 @@ public sealed class IcoTest
                 .Select(x => fBitmap.Resize(new SKSizeI { Height = x, Width = x }, SKSamplingOptions.Default)))
                 .ToArray();
 
-            var savePath = Path.Combine(saveDirPath, $"{img.Name}.ico");
-            // 创建 ico 文件内存流
-            using var fs = new FileStream(
-                savePath,
-                FileMode.Create,
-                FileAccess.ReadWrite,
-                FileShare.ReadWrite | FileShare.Delete);
-            IcoEncoder.Encode(fs, bitmaps);
-            TestContext.WriteLine(savePath);
+            using var ms = new MemoryStream();
+            IcoEncoder.Encode(ms, bitmaps);
+            Assert.That(ms.Length, Is.GreaterThan(22));
+            var header = ms.GetBuffer();
+            Assert.That(header[0], Is.EqualTo(0));
+            Assert.That(header[1], Is.EqualTo(0));
+            Assert.That(header[2], Is.EqualTo(1));
+            Assert.That(header[3], Is.EqualTo(0));
 
             if (bitmaps != null)
                 bitmaps.ForEach(x => x.Dispose());
@@ -109,7 +108,8 @@ public sealed class IcoTest
         image.ScalePixels(scaledImage, SKSamplingOptions.Default);
 
         using SKCanvas canvas = new(scaledImage);
-        canvas.DrawBitmap(icoIcon, new SKRect(watermarkLeft, watermarkTop, watermarkLeft + icoWidth, watermarkTop + icoHeight));
+        using var icoImage = SKImage.FromBitmap(icoIcon);
+        canvas.DrawImage(icoImage, new SKRect(watermarkLeft, watermarkTop, watermarkLeft + icoWidth, watermarkTop + icoHeight), SKSamplingOptions.Default);
         return scaledImage;
     }
 

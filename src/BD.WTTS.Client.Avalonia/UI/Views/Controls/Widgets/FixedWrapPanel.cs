@@ -90,7 +90,7 @@ public class FixedWrapPanel : Panel, INavigableContainer
         int itemsInCurrentLine = 0;
         double itemWidth = (constraint.Width - (Spacing * (ItemsPerLine - 1))) / ItemsPerLine;
 
-        foreach (var child in Children.OfType<Control>())
+        foreach (var child in Children)
         {
             child.Measure(new Size(itemWidth, constraint.Height));
             var childSize = child.DesiredSize;
@@ -128,7 +128,7 @@ public class FixedWrapPanel : Panel, INavigableContainer
         int itemsInCurrentLine = 0;
         try
         {
-            foreach (var child in Children.OfType<Control>())
+            foreach (var child in Children)
             {
                 if (itemsInCurrentLine == ItemsPerLine)
                 {

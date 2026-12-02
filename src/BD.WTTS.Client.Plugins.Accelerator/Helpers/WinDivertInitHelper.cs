@@ -42,6 +42,9 @@ static class WinDivertInitHelper
     /// </summary>
     public static async Task InitializeAsync()
     {
+        if (isInitialize && libraryPath != null && File.Exists(libraryPath))
+            return;
+
         (byte[] WinDivert_dll, byte[] WinDivert64_sys) data = default;
 
         void GetData()

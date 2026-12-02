@@ -72,9 +72,8 @@ public sealed partial class AuthenticatorHomePageViewModel
             .Connect()
             .DisposeMany()
             .Filter(textFilter)
-            .Sort(SortExpressionComparer<AuthenticatorItemModel>.Ascending(x => x.AuthData.Index).ThenBy(x => x.AuthName).ThenBy(x => x.AuthData.Id))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Bind(out _Auths)
+            .SortAndBind(out _Auths, SortExpressionComparer<AuthenticatorItemModel>.Ascending(x => x.AuthData.Index).ThenBy(x => x.AuthName).ThenBy(x => x.AuthData.Id))
             .Subscribe()
             .AddTo(this);
     }
@@ -189,11 +188,9 @@ public sealed partial class AuthenticatorHomePageViewModel
             {
                 int changes = 0;
                 int additions = 0;
+                var authsToSave = new List<IAuthenticatorDTO>();
                 foreach (var cloudAuth in cloudAuths)
                 {
-                    //var cloudAuth = AuthenticatorService.ConvertToAuthenticatorDto(item);
-                    // var localAuth = (Auths.FirstOrDefault(i => i.AuthData.ServerId == cloudAuth.ServerId) ??
-                    //                  Auths.FirstOrDefault(i => i.AuthData.Index == cloudAuth.Index))?.AuthData;
                     var localAuth = Auths.FirstOrDefault(i => i.AuthData.ServerId == cloudAuth.ServerId)?.AuthData;
                     if (localAuth != null)
                     {
@@ -213,8 +210,7 @@ public sealed partial class AuthenticatorHomePageViewModel
                         if (isChanged)
                         {
                             localAuth.LastUpdate = DateTimeOffset.Now;
-                            await AuthenticatorHelper.AddOrUpdateSaveAuthenticatorsAsync(localAuth, _currentPassword,
-                                HasLocalPcEncrypt, sessionVerifiedWithHello);
+                            authsToSave.Add(localAuth);
                             changes++;
                         }
 
@@ -222,8 +218,13 @@ public sealed partial class AuthenticatorHomePageViewModel
                     }
 
                     additions++;
-                    await AuthenticatorHelper.AddOrUpdateSaveAuthenticatorsAsync(cloudAuth, _currentPassword,
-                        HasLocalPcEncrypt, sessionVerifiedWithHello);
+                    authsToSave.Add(cloudAuth);
+                }
+
+                if (authsToSave.Count > 0)
+                {
+                    await AuthenticatorHelper.SaveImportedAuthenticatorsAsync(authsToSave, HasLocalPcEncrypt, _currentPassword,
+                        sessionVerifiedWithHello);
                 }
 
                 string changeMessage = AppResources.Auth_Sync_UpdateTips.Format(additions, changes);
@@ -280,17 +281,19 @@ public sealed partial class AuthenticatorHomePageViewModel
                 Toast.Show(ToastIcon.Error, AppResources.Error_DataNotUnified);
                 return;
             }
+            var syncedAuthsToSave = new List<IAuthenticatorDTO>(response.Content.Length);
             foreach (var item in response.Content)
             {
                 var localAuth = Auths.FirstOrDefault(i => i.AuthData.Index == item.Order)?.AuthData;
-                // var localAuth = Auths
-                //     .FirstOrDefault(i => item.Token!.SequenceEqual(MemoryPackSerializer.Serialize(i.AuthData.ToExport())))
-                //     ?.AuthData;
                 localAuth.ThrowIsNull(AppResources.Error_localAuthNotEmpty);
                 localAuth.ServerId ??= item.Id;
                 localAuth.LastUpdate = DateTimeOffset.Now;
-                await AuthenticatorHelper.AddOrUpdateSaveAuthenticatorsAsync(localAuth, _currentPassword,
-                    HasLocalPcEncrypt, sessionVerifiedWithHello);
+                syncedAuthsToSave.Add(localAuth);
+            }
+            if (syncedAuthsToSave.Count > 0)
+            {
+                await AuthenticatorHelper.SaveImportedAuthenticatorsAsync(syncedAuthsToSave, HasLocalPcEncrypt, _currentPassword,
+                    sessionVerifiedWithHello);
             }
 
             Initialize();

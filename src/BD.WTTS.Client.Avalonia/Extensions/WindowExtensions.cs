@@ -40,7 +40,8 @@ public static partial class WindowExtensions
                 window.CanResize = true;
                 break;
         }
-        p.SetResizeMode(window.TryGetPlatformHandle().Handle, value);
+        if (window.TryGetPlatformHandle() is { } platformHandle)
+            p.SetResizeMode(platformHandle.Handle, value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -57,7 +58,6 @@ public static partial class WindowExtensions
         if (ReferenceEquals(platformImpl, null)) return;
 
         var platformHandle = platformImpl.Handle;
-        if (ReferenceEquals(platformHandle, null)) return;
 
         var handle = platformHandle;
         if (handle == IntPtr.Zero) return;

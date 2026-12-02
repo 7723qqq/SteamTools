@@ -44,10 +44,7 @@ sealed class TunnelPassThroughMiddleware
         var cancellationToken = context.ConnectionClosed;
         logger.LogDebug("PassThrough {ProxyHost}", proxyFeature.ProxyHost);
         using var connection = await tunnelConnector.CreateConnectionAsync(proxyFeature.ProxyHost, cancellationToken);
-
-        var task1 = connection.CopyToAsync(transport.Output, cancellationToken);
-        var task2 = transport.Input.CopyToAsync(connection, cancellationToken);
-        await Task.WhenAny(task1, task2);
+        await TunnelRelayHelper.RelayAsync(connection, transport, cancellationToken);
     }
 
     /// <summary>
@@ -96,6 +93,11 @@ sealed class TunnelPassThroughMiddleware
     /// <returns></returns>
     bool IsScriptMatched(string host)
     {
+        if (reverseProxyConfig is ReverseProxyConfig config)
+        {
+            return config.IsScriptHostMatch(host);
+        }
+
         if (!IReverseProxyService.Constants.Instance.IsEnableScript || reverseProxyConfig.ProxyScripts == null)
         {
             return false;
@@ -111,13 +113,15 @@ sealed class TunnelPassThroughMiddleware
                     return true;
                 }
 
-                var authority = pattern[(schemeEnd + 3)..].Split('/')[0];
+                var afterScheme = pattern.AsSpan(schemeEnd + 3);
+                var slashIndex = afterScheme.IndexOf('/');
+                var authority = slashIndex >= 0 ? afterScheme[..slashIndex] : afterScheme;
                 if (authority.Contains(':') || authority.Contains('?') || authority.Contains('#'))
                 {
                     return true;
                 }
 
-                var hostPattern = "^" + Regex.Escape(authority).Replace("\\*", ".*") + "$";
+                var hostPattern = "^" + Regex.Escape(authority.ToString()).Replace("\\*", ".*") + "$";
                 if (Regex.IsMatch(host, hostPattern, RegexOptions.IgnoreCase))
                 {
                     return true;

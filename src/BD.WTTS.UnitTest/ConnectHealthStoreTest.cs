@@ -100,4 +100,24 @@ public sealed class ConnectHealthStoreTest
 
         Assert.That(result, Is.EqualTo(new[] { fast }));
     }
+
+    [Test]
+    public void HostComparisonIsCaseInsensitiveAndCleanupIntervalIsPositive()
+    {
+        var store = new ConnectHealthStore();
+        store.Record("GitHub.COM", fast, TimeSpan.FromMilliseconds(10));
+        store.Record("github.com", slow, TimeSpan.FromMilliseconds(200));
+
+        var ordered = store.Order("GITHUB.com", new[] { slow, fast });
+        Assert.That(ordered, Is.EqualTo(new[] { fast, slow }));
+
+        var intervalField = typeof(ConnectHealthStore).GetField("CleanupIntervalTicks", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var intervalTicks = (long)intervalField.GetValue(null)!;
+        Assert.That(intervalTicks, Is.GreaterThan(0));
+
+        store.Remove("gItHuB.cOm");
+        var entriesField = typeof(ConnectHealthStore).GetField("entries", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var entries = (IDictionary)entriesField.GetValue(store)!;
+        Assert.That(entries.Count, Is.Zero);
+    }
 }

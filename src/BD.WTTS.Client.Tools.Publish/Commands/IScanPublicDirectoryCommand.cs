@@ -157,7 +157,7 @@ interface IScanPublicDirectoryCommand : ICommand
         foreach (var dir in dirs)
         {
             if (ignoreRootDirNames != null &&
-                ignoreRootDirNames.Contains(Path.GetDirectoryName(dir)))
+                ignoreRootDirNames.Contains(Path.GetFileName(dir)))
             {
                 // 忽略顶级文件夹
                 continue;

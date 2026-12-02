@@ -91,15 +91,20 @@ public sealed partial class SteamLoginImportPageViewModel : ViewModelBase
         await LoginSteamImport();
     }
 
+    static readonly HttpClient sharedQueryClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    }) { Timeout = TimeSpan.FromSeconds(30) };
+
     async Task<bool?> HasAuthenticatorAsync()
     {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["steamid"] = _enrollState.SteamId.ToString(CultureInfo.InvariantCulture),
             ["access_token"] = _enrollState.AccessToken!,
         });
-        using var response = await client.PostAsync("https://api.steampowered.com/ITwoFactorService/QueryStatus/v1/", content, lifetime.Token);
+        using var response = await sharedQueryClient.PostAsync("https://api.steampowered.com/ITwoFactorService/QueryStatus/v1/", content, lifetime.Token);
         response.EnsureSuccessStatusCode();
         if (response.Headers.TryGetValues("x-eresult", out var results) && results.Any(x => x != "1"))
             return null;

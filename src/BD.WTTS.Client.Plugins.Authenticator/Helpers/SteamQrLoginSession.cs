@@ -54,36 +54,9 @@ internal static class SteamQrLoginSession
 
     static bool IsTokenUsable(string? token, ulong expectedSteamId, bool refresh)
     {
-        if (string.IsNullOrWhiteSpace(token))
+        if (!SteamJwtHelper.TryReadAudiences(token, expectedSteamId, out var mobile, out _, out var derive))
             return false;
-        try
-        {
-            var parts = token.Split('.');
-            if (parts.Length != 3 || parts[0].Length == 0 || parts[2].Length == 0)
-                return false;
-            var payload = parts[1].Replace('-', '+').Replace('_', '/');
-            payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
-            using var document = JsonDocument.Parse(Convert.FromBase64String(payload));
-            var root = document.RootElement;
-            if (root.GetProperty("sub").GetString() != expectedSteamId.ToString(CultureInfo.InvariantCulture) ||
-                root.GetProperty("exp").GetInt64() <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                return false;
-            var audiences = root.GetProperty("aud");
-            if (audiences.ValueKind != JsonValueKind.Array)
-                return false;
-            var mobile = false;
-            var derive = false;
-            foreach (var audience in audiences.EnumerateArray())
-            {
-                mobile |= audience.GetString() == "mobile";
-                derive |= audience.GetString() == "derive";
-            }
-            // Suitability check only; Steam verifies token signatures server-side.
-            return mobile && derive == refresh;
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or KeyNotFoundException or OverflowException)
-        {
-            return false;
-        }
+        // Suitability check only; Steam verifies token signatures server-side.
+        return mobile && derive == refresh;
     }
 }

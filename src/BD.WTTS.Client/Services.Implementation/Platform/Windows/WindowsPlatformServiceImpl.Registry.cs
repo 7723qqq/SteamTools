@@ -45,7 +45,7 @@ partial class WindowsPlatformServiceImpl : IRegistryService
         else
         {
             // 通过 IPC 调用管理员服务进程执行
-            var ipcPlatformService = IPlatformService.IPCRoot.Instance.GetAwaiter().GetResult();
+            var ipcPlatformService = await IPlatformService.IPCRoot.Instance;
             var r = await ipcPlatformService.StartProcessRegeditCoreIPCAsync(markKey, markValue, path, millisecondsDelay);
             return r;
         }
@@ -63,7 +63,7 @@ partial class WindowsPlatformServiceImpl : IRegistryService
         int millisecondsDelay = 3700)
     {
         var args = $"/s \"{path}\"";
-        var p = Process2.Start(Regedit, args, workingDirectory: _windir.Value);
+        using var p = Process2.Start(Regedit, args, workingDirectory: _windir.Value);
         await IOPath.TryDeleteInDelayAsync(p, path, millisecondsDelay, millisecondsDelay);
     }
 

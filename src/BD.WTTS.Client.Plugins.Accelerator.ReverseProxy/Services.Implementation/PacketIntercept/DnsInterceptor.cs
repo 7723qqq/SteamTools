@@ -41,47 +41,62 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
         this.logger = logger;
     }
 
-    public async Task InterceptAsync(CancellationToken cancellationToken)
+    public Task InterceptAsync(CancellationToken cancellationToken)
     {
-        await Task.Yield();
-
-        var handle = WinDivert.WinDivertOpen(DNS_FILTER, WinDivertLayer.Network, 0, WinDivertOpenFlags.None);
-        if (handle == new IntPtr(unchecked((long)ulong.MaxValue)))
+        return Task.Factory.StartNew(() =>
         {
-            throw new Win32Exception();
-        }
-
-        cancellationToken.Register(hwnd =>
-        {
-            WinDivert.WinDivertClose((IntPtr)hwnd!);
-            DnsFlushResolverCache();
-        }, handle);
-
-        var packetLength = 0U;
-        using WinDivertBuffer winDivertBuffer = new();
-        WinDivertAddress winDivertAddress = default;
-
-        DnsFlushResolverCache();
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            if (WinDivert.WinDivertRecv(handle, winDivertBuffer, ref winDivertAddress, ref packetLength) == false)
+            var handle = WinDivert.WinDivertOpen(DNS_FILTER, WinDivertLayer.Network, 0, WinDivertOpenFlags.None);
+            if (handle == new IntPtr(unchecked((long)ulong.MaxValue)))
             {
                 throw new Win32Exception();
             }
 
+            var closed = 0;
+            void CloseHandle()
+            {
+                if (Interlocked.Exchange(ref closed, 1) == 0)
+                {
+                    WinDivert.WinDivertClose(handle);
+                    DnsFlushResolverCache();
+                }
+            }
+
+            using var registration = cancellationToken.Register(CloseHandle);
             try
             {
-                ModifyDnsPacket(winDivertBuffer, ref winDivertAddress, ref packetLength);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex.Message);
+                var packetLength = 0U;
+                using WinDivertBuffer winDivertBuffer = new();
+                WinDivertAddress winDivertAddress = default;
+
+                DnsFlushResolverCache();
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    if (WinDivert.WinDivertRecv(handle, winDivertBuffer, ref winDivertAddress, ref packetLength) == false)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            break;
+                        throw new Win32Exception();
+                    }
+
+                    try
+                    {
+                        ModifyDnsPacket(winDivertBuffer, ref winDivertAddress, ref packetLength);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex.Message);
+                    }
+                    finally
+                    {
+                        WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress);
+                    }
+                }
             }
             finally
             {
-                WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress);
+                CloseHandle();
             }
-        }
+        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     /// <summary>

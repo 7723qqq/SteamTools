@@ -15,6 +15,8 @@ public static class KestrelServerOptionsExtensions
         options.Limits.MaxRequestBodySize = null;
         options.Limits.MinResponseDataRate = null;
         options.Limits.MinRequestBodyDataRate = null;
+        options.Limits.Http2.InitialStreamWindowSize = 1024 * 1024;
+        options.Limits.Http2.InitialConnectionWindowSize = 2 * 1024 * 1024;
     }
 
     /// <summary>

@@ -12,9 +12,8 @@ public sealed partial class GameAcceleratorViewModel
     {
         GameAcceleratorService.Current.Games
             .Connect()
-            .Sort(new LastAccelerateTimeComparer())
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Bind(out _Games)
+            .SortAndBind(out _Games, new LastAccelerateTimeComparer())
             .Subscribe();
 
         GameAcceleratorCommand = ReactiveCommand.Create<XunYouGameViewModel>(app =>

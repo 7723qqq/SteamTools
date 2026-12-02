@@ -44,7 +44,7 @@ public partial class LoginOrRegisterPage : ReactiveUserControl<LoginOrRegisterWi
             if (UserService.Current.IsAuthenticated)
             {
                 Toast.Show(ToastIcon.Info, Strings.L10nApp_AlreadyLoggedIn);
-                this.ViewModel.Close(false);
+                this.ViewModel.Close?.Invoke(false);
             }
         }
         if (activatableLifetime != null)

@@ -178,7 +178,10 @@ public sealed class IPCSubProcessServiceImpl : IPCSubProcessService
         {
             return false;
         }
-        return CheckBePid(proc);
+        using (proc)
+        {
+            return CheckBePid(proc);
+        }
     }
 
     internal static void ValidateNamedPipeClientConnection(object? s, NamedPipeClientConnectingEventArgs e)

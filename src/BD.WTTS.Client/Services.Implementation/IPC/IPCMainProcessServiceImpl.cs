@@ -17,7 +17,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
     bool disposedValue;
     IpcProvider? ipcProvider;
     readonly ILogger logger;
-    readonly List<string> moduleNames = new();
+    readonly ConcurrentDictionary<string, byte> moduleNames = new();
     readonly ILoggerFactory loggerFactory;
 
     public IPCMainProcessServiceImpl(ILoggerFactory loggerFactory)
@@ -82,6 +82,16 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                 catch
                 {
 
+                }
+            }
+            if (!ReferenceEquals(process1, process))
+            {
+                try
+                {
+                    process1.Dispose();
+                }
+                catch
+                {
                 }
             }
             subProcesses[moduleName] = process;
@@ -155,17 +165,24 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
             return null;
         }
 
-#if LINUX 
-        // 构建要执行的 shell 命令
-        var shellStr =
-            $"if [ -x \"{fileName}\" ]; then echo \"文件具有执行权限。\"; else chmod +x \"{fileName}\"; echo \"文件没有执行权限。\"; fi";
-        // Linux 启动子模块前需要判断是否有 Exec 执行权限 
-        Process.Start(Process2.BinBash, new string[]
+#if LINUX
+        // Linux 启动子模块前确保具有可执行权限，直接设置文件模式避免派生 bash 子进程
+        try
         {
-            "-c",
-            shellStr,
-        }).WaitForExit();
-
+            if (File.Exists(fileName))
+            {
+                var mode = File.GetUnixFileMode(fileName);
+                const UnixFileMode execModes = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+                if ((mode & UnixFileMode.UserExecute) == 0)
+                {
+                    File.SetUnixFileMode(fileName, mode | execModes);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to ensure executable permission for {FileName}.", fileName);
+        }
 #endif
 
         var psi = new ProcessStartInfo
@@ -305,44 +322,52 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
 
     async void IpcProvider_PeerConnected(object? sender, PeerConnectedArgs e)
     {
+        try
+        {
 #if DEBUG
-        logger.LogInformation("收到 {peerName} 连接", e.Peer.PeerName);
+            logger.LogInformation("收到 {peerName} 连接", e.Peer.PeerName);
 #endif
-        var pipeName = ipcProvider.ThrowIsNull().IpcContext.PipeName;
-        var moduleName = e.Peer.PeerName.TrimStart($"{pipeName}_");
+            var pipeName = ipcProvider.ThrowIsNull().IpcContext.PipeName;
+            var moduleName = e.Peer.PeerName.TrimStart($"{pipeName}_");
 
-        var isReconnected = this.isReconnected.Contains(moduleName);
-        if (!isReconnected) this.isReconnected.Add(moduleName);
+            var isReconnected = this.isReconnected.Contains(moduleName);
+            if (!isReconnected) this.isReconnected.Add(moduleName);
 
-        switch (moduleName)
-        {
-            case IPlatformService.IPCRoot.moduleName:
-                if (!isReconnected)
-                {
-                    await IPlatformService.IPCRoot.SetIPC(this);
-                }
-                return;
-        }
-
-        if (Startup.Instance.TryGetPlugins(out var plugins))
-        {
-            foreach (var plugin in plugins)
+            switch (moduleName)
             {
-                if (plugin.UniqueEnglishName != moduleName)
-                    continue;
-                try
+                case IPlatformService.IPCRoot.moduleName:
+                    if (!isReconnected)
+                    {
+                        await IPlatformService.IPCRoot.SetIPC(this);
+                    }
+                    return;
+            }
+
+            if (Startup.Instance.TryGetPlugins(out var plugins))
+            {
+                foreach (var plugin in plugins)
                 {
-                    await plugin.OnPeerConnected(isReconnected);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "IpcProvider_PeerConnected fail.");
+                    if (plugin.UniqueEnglishName != moduleName)
+                        continue;
+                    try
+                    {
+                        await plugin.OnPeerConnected(isReconnected);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "IpcProvider_PeerConnected fail.");
+                    }
                 }
             }
         }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "IpcProvider_PeerConnected unhandled error.");
+        }
     }
 
-    readonly HashSet<int> peerHashCodes = new();
+    readonly ConcurrentDictionary<int, byte> peerHashCodes = new();
+    readonly ConcurrentDictionary<string, SemaphoreSlim> restartLocks = new();
     //readonly ConcurrentDictionary<string, DateTime> peerConnectionBrokenTimer = new();
 
     public async ValueTask<T?> GetServiceAsync<T>(string moduleName) where T : class
@@ -359,7 +384,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
             if (peer != null)
             {
                 var peerHashCode = peer.GetHashCode();
-                if (peerHashCodes.Add(peerHashCode)) // peer 委托避免重复 +=
+                if (peerHashCodes.TryAdd(peerHashCode, 0)) // peer 委托避免重复 +=
                 {
 #if DEBUG
                     peer.MessageReceived += (_, e) =>
@@ -378,52 +403,59 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                     {
                         if (disposedValue || ipcProvider == null)
                             return; // 被释放或者 ipc 提供者为 null 则跳过
-#if DEBUG
-                        logger.LogError("连接断开 {peerName}", peer.PeerName);
-#endif
-                        //try
-                        //{
-                        //    if (peerConnectionBrokenTimer.TryGetValue(moduleName, out var time))
-                        //    {
-                        //        if ((DateTime.Now - time).TotalMilliseconds >= 3700.5D)
-                        //        {
-                        //            // 4.7s 内多次触发不执行重新启动进程
-                        //            return;
-                        //        }
-                        //    }
-                        //}
-                        //finally
-                        //{
-                        //    // 记录此模块当前断开连接的时间
-                        //    peerConnectionBrokenTimer.AddOrUpdate(moduleName,
-                        //        static _ => DateTime.Now,
-                        //        static (_, _) => DateTime.Now);
-                        //}
-
-                        if (subProcesses.TryGetValue(moduleName, out var subProcess))
+                        var restartGate = restartLocks.GetOrAdd(moduleName, static _ => new SemaphoreSlim(1, 1));
+                        if (!await restartGate.WaitAsync(0))
+                            return;
+                        try
                         {
-                            subProcesses.TryRemove(moduleName, out var _);
-                            if (!subProcess.HasExited)
+#if DEBUG
+                            logger.LogError("连接断开 {peerName}", peer.PeerName);
+#endif
+                            if (subProcesses.TryRemove(moduleName, out var subProcess))
                             {
-                                subProcess.WaitForExit(3700);
-                                if (!subProcess.HasExited)
+                                try
                                 {
-                                    try
+                                    if (!subProcess.HasExited)
                                     {
-                                        subProcess.KillEntireProcessTree();
-                                    }
-                                    catch
-                                    {
-
+                                        using var waitCts = new CancellationTokenSource(3700);
+                                        try
+                                        {
+                                            await subProcess.WaitForExitAsync(waitCts.Token);
+                                        }
+                                        catch (OperationCanceledException)
+                                        {
+                                        }
+                                        if (!subProcess.HasExited)
+                                        {
+                                            try
+                                            {
+                                                subProcess.KillEntireProcessTree();
+                                            }
+                                            catch
+                                            {
+                                            }
+                                        }
                                     }
                                 }
+                                finally
+                                {
+                                    subProcess.Dispose();
+                                }
+                            }
+
+                            if (!disposedValue && ipcProvider != null && startSubProcesses.TryGetValue(moduleName, out var startSubProcess))
+                            {
+                                // 连接断开时重新启动进程
+                                await startSubProcess.Invoke(this);
                             }
                         }
-
-                        if (startSubProcesses.TryGetValue(moduleName, out var startSubProcess))
+                        catch (Exception ex)
                         {
-                            // 连接断开时重新启动进程
-                            await startSubProcess.Invoke(this);
+                            logger.LogError(ex, "PeerConnectionBroken restart failed, moduleName: {moduleName}.", moduleName);
+                        }
+                        finally
+                        {
+                            restartGate.Release();
                         }
                     };
                 }
@@ -461,15 +493,15 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
 
     public Task StartModule(string moduleName)
     {
-        moduleNames.Add(moduleName);
+        moduleNames.TryAdd(moduleName, 0);
         return Task.CompletedTask;
     }
 
     public async Task<bool> ExitModule(string moduleName)
     {
-        (var r, var _) = await ExitModuleCoreAsync(moduleName);
-        if (r) moduleNames.Remove(moduleName);
-        return r;
+        var result = await ExitModuleCoreAsync(moduleName);
+        if (result.result) moduleNames.TryRemove(moduleName, out var removed);
+        return result.result;
     }
 
     public async Task<bool> ExitModules(IEnumerable<string> moduleNames)
@@ -478,7 +510,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
         var result = await Task.WhenAll(tasks);
         foreach ((bool r, string moduleName) in result)
         {
-            if (r) this.moduleNames.Remove(moduleName);
+            if (r) this.moduleNames.TryRemove(moduleName, out var removed);
         }
         return result.All(static x => x.result);
     }

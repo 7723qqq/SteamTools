@@ -25,36 +25,42 @@ sealed class RequestLoggingMiddleware
     {
         var feature = new RequestLoggingFeature();
         context.Features.Set<IRequestLoggingFeature>(feature);
-        var stopwatch = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
 
-        try
-        {
-            await next(context);
-        }
-        finally
-        {
-            stopwatch.Stop();
-        }
+        await next(context);
 
         if (feature.Enable == false)
         {
             return;
         }
 
-        var request = context.Request;
-        var response = context.Response;
         var exception = context.GetForwarderErrorFeature()?.Exception;
         if (exception == null)
         {
-            logger.LogInformation($"{request.Method} {request.Scheme}://{request.Host}{request.Path} responded {response.StatusCode} in {stopwatch.Elapsed.TotalMilliseconds} ms");
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                var request = context.Request;
+                var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                logger.LogInformation("{Method} {Scheme}://{Host}{Path} responded {StatusCode} in {ElapsedMs} ms",
+                    request.Method, request.Scheme, request.Host, request.Path, context.Response.StatusCode, elapsedMs);
+            }
         }
         else if (IsError(exception))
         {
-            logger.LogError($"{request.Method} {request.Scheme}://{request.Host}{request.Path} responded {response.StatusCode} in {stopwatch.Elapsed.TotalMilliseconds} ms{Environment.NewLine}{exception}");
+            if (logger.IsEnabled(LogLevel.Error))
+            {
+                var request = context.Request;
+                var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                logger.LogError(exception, "{Method} {Scheme}://{Host}{Path} responded {StatusCode} in {ElapsedMs} ms",
+                    request.Method, request.Scheme, request.Host, request.Path, context.Response.StatusCode, elapsedMs);
+            }
         }
-        else
+        else if (logger.IsEnabled(LogLevel.Warning))
         {
-            logger.LogWarning($"{request.Method} {request.Scheme}://{request.Host}{request.Path} responded {response.StatusCode} in {stopwatch.Elapsed.TotalMilliseconds} ms{Environment.NewLine}{GetMessage(exception)}");
+            var request = context.Request;
+            var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            logger.LogWarning("{Method} {Scheme}://{Host}{Path} responded {StatusCode} in {ElapsedMs} ms{NewLine}{ExceptionMessage}",
+                request.Method, request.Scheme, request.Host, request.Path, context.Response.StatusCode, elapsedMs, Environment.NewLine, GetMessage(exception));
         }
     }
 

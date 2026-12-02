@@ -17,9 +17,15 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
 
     private bool _IsReadPasswordLine;
 
-    private HttpClient _httpClient = new();
+    private static readonly HttpClient sharedHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+    });
 
     private bool _IsWaitUserInput;
+    private bool _exitHandlersAttached;
+    private CancellationTokenSource? _outputReadCts;
 
     protected readonly IArchiSteamFarmWebApiService webApiService = IArchiSteamFarmWebApiService.Instance;
 
@@ -120,11 +126,18 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         ASFProcess = StartAsync(SharedInfo.ASFExecuteFilePath);
         ASFProcessId = ASFProcess?.Id;
 
-        Task2.InBackground(ReadOutPutData, true);
-        AppDomain.CurrentDomain.ProcessExit += ExitHandler;
-        AppDomain.CurrentDomain.UnhandledException += ExitHandler;
+        _outputReadCts?.Cancel();
+        _outputReadCts?.Dispose();
+        _outputReadCts = new CancellationTokenSource();
+        _ = ReadOutPutDataAsync(_outputReadCts.Token);
+        if (!_exitHandlersAttached)
+        {
+            AppDomain.CurrentDomain.ProcessExit += ExitHandler;
+            AppDomain.CurrentDomain.UnhandledException += ExitHandler;
+            _exitHandlersAttached = true;
+        }
 
-        ASFProcess!.ErrorDataReceived += new DataReceivedEventHandler(ExitHandler);
+        ASFProcess!.ErrorDataReceived += ExitHandler;
         ASFProcess.BeginErrorReadLine();
 
         using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -158,15 +171,27 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
     private void KillASFProcess()
     {
         var processName = Path.GetFileNameWithoutExtension(SharedInfo.ASFExecuteFilePath);
+        var fullExePath = Path.GetFullPath(SharedInfo.ASFExecuteFilePath);
         var process_list = Process.GetProcessesByName(processName);
-        if (process_list.Any())
-            process_list.ForEach(x =>
+        foreach (var x in process_list)
+        {
+            using (x)
             {
-                if (Path.GetFullPath(x.MainModule?.FileName ?? string.Empty) == Path.GetFullPath(SharedInfo.ASFExecuteFilePath))
+                try
                 {
-                    x.Kill(); x.Dispose();
+                    var fileName = x.MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(fileName) &&
+                        string.Equals(Path.GetFullPath(fileName), fullExePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!x.HasExited)
+                            x.Kill();
+                    }
                 }
-            });
+                catch
+                {
+                }
+            }
+        }
     }
 
     private async Task<bool> CheckFileConsistence()
@@ -217,7 +242,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         {
             try
             {
-                HttpResponseMessage response = await _httpClient.GetAsync(downloadUrl);
+                using HttpResponseMessage response = await sharedHttpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
 
                 // Ensure a successful response before proceeding
                 response.EnsureSuccessStatusCode();
@@ -229,6 +254,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
             }
             catch (Exception ex)
             {
+                Log.Error(TAG, ex, nameof(DownloadASFRelease));
                 return false;
             }
             return true;
@@ -241,67 +267,81 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         ASFService.Current.SteamBotsSourceList.Clear();
     }
 
-    private async void ReadOutPutData()
+    private async Task ReadOutPutDataAsync(CancellationToken cancellationToken)
     {
-        using (StreamReader sr = ASFProcess!.StandardOutput)
+        var process = ASFProcess;
+        if (process == null)
+            return;
+
+        using StreamReader sr = process.StandardOutput;
+        var buffer = ArrayPool<char>.Shared.Rent(4096);
+        var sb = new StringBuilder();
+        try
         {
-            int readResult;
-            char ch;
-            StringBuilder sb = new();
-            var len = string.Empty;
-
-            while (ASFProcess is not null)
+            while (ASFProcess is not null && !cancellationToken.IsCancellationRequested)
             {
-                var readAsync = Task.Run(sr.Read);
-
-                await Task.WhenAny(readAsync, Task.Delay(TimeSpan.FromSeconds(3)));
-
-                _IsWaitUserInput = false;
-                if (!readAsync.IsCompleted)
+                using var promptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                promptCts.CancelAfter(TimeSpan.FromSeconds(3));
+                int readCount;
+                try
+                {
+                    readCount = await sr.ReadAsync(buffer.AsMemory(), promptCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     if (sb.Length > 0)
                     {
-                        len = sb.ToString();
-                        OnConsoleWirteLine?.Invoke(len);
+                        var pending = sb.ToString();
                         sb.Clear();
+                        OnConsoleWirteLine?.Invoke(pending);
                         _IsWaitUserInput = true;
                     }
+                    if (ASF.IsReady)
+                        ASFService.Current.RefreshBots();
+                    continue;
                 }
 
-                if (!readAsync.IsCompletedSuccessfully && ASF.IsReady)
-                    ASFService.Current.RefreshBots();
-
-                if ((readResult = await readAsync) != -1)
+                _IsWaitUserInput = false;
+                if (readCount == 0)
                 {
-                    ch = (char)readResult;
-                    sb.Append(ch);
-
-                    // Note the following common line feed chars:
-                    // \n - UNIX   \r\n - DOS   \r - Mac
-                    if (ch == '\r' || ch == '\n')
+                    if (sb.Length > 0)
                     {
-                        readResult = sr.Read();
-                        if (readResult != -1)
-                        {
-                            ch = (char)readResult;
-                            if (ch == '\n')
-                            {
-                                sb.Append(ch);
-                                len = sb.ToString();
-                                OnConsoleWirteLine?.Invoke(len);
-                                sb.Clear();
-                            }
-                            else
-                            {
-                                len = sb.ToString();
-                                OnConsoleWirteLine?.Invoke(len);
-                                sb.Clear();
-                                sb.Append(ch);
-                            }
-                        }
+                        OnConsoleWirteLine?.Invoke(sb.ToString());
+                        sb.Clear();
+                    }
+                    break;
+                }
+
+                for (var i = 0; i < readCount; i++)
+                {
+                    var ch = buffer[i];
+                    sb.Append(ch);
+                    if (ch == '\n')
+                    {
+                        OnConsoleWirteLine?.Invoke(sb.ToString());
+                        sb.Clear();
+                    }
+                    else if (ch == '\r' && (i + 1 >= readCount || buffer[i + 1] != '\n'))
+                    {
+                        OnConsoleWirteLine?.Invoke(sb.ToString());
+                        sb.Clear();
                     }
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(ReadOutPutDataAsync));
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
         }
     }
     #endregion
@@ -310,12 +350,36 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
     {
         ASF.IsReady &= false;
         ReadLineTask?.TrySetResult("");
-        if (ASFProcess != null)
+        var cts = Interlocked.Exchange(ref _outputReadCts, null);
+        if (cts != null)
         {
-            await Task.WhenAny(webApiService.ASF.Exit(), Task.Delay(TimeSpan.FromSeconds(3)));
-            ASFProcess.Kill();
-            ASFProcess.Dispose();
-            ASFProcess = null;
+            try
+            {
+                cts.Cancel();
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+        var process = ASFProcess;
+        ASFProcess = null;
+        if (process != null)
+        {
+            process.ErrorDataReceived -= ExitHandler;
+            try
+            {
+                await Task.WhenAny(webApiService.ASF.Exit(), Task.Delay(TimeSpan.FromSeconds(3)));
+                if (!process.HasExited)
+                    process.Kill();
+            }
+            catch
+            {
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
     }
 

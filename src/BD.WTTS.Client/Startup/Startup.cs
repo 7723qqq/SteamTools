@@ -316,20 +316,18 @@ public abstract partial class Startup
             {
                 try
                 {
-                    var fileNameWithoutEx = args.Name.Split(',',
-                    StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-                    if (!string.IsNullOrEmpty(fileNameWithoutEx))
+                    var nameSpan = args.Name.AsSpan().TrimStart();
+                    var commaIndex = nameSpan.IndexOf(',');
+                    var simpleName = commaIndex >= 0 ? nameSpan[..commaIndex].TrimEnd() : nameSpan;
+                    if (!simpleName.IsEmpty)
                     {
-                        var isResources = fileNameWithoutEx.EndsWith(".resources");
-                        if (isResources)
+                        if (simpleName.EndsWith(".resources", StringComparison.Ordinal))
                         {
                             // System.Composition.Convention.resources
-                            // 已包含默认资源，通过反射调用已验证成功
-                            // typeof(ConventionBuilder).Assembly.GetType("System.SR").GetProperty("ArgumentOutOfRange_InvalidEnumInSet", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null)
                             goto RENULL;
                         }
                         // 当前根目录下搜索程序集
-                        var fileName = $"{fileNameWithoutEx}.dll";
+                        var fileName = string.Concat(simpleName, ".dll");
                         var filePath = Path.Combine(assemblyLocation, fileName);
                         if (File.Exists(filePath))
                             return Assembly.LoadFrom(filePath);
@@ -367,8 +365,10 @@ public abstract partial class Startup
             // 添加 .NET Framework 中可用的代码页提供对编码提供程序
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
+#if !NET6_0_OR_GREATER
             // fix The request was aborted: Could not create SSL/TLS secure channel
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
+#endif
 
 #if STARTUP_WATCH_TRACE || DEBUG
             WatchTrace.Record("RuntimeConfiguration");
@@ -480,7 +480,7 @@ Failed to initialize FileSystem, access denied.
             var rootCommand = new RootCommand(Strings.L10nCore_CommandLineTools);
             ConfigureCommands(rootCommand);
 
-            var exitCode = rootCommand.Parse(args).InvokeAsync().GetAwaiter().GetResult();
+            var exitCode = await rootCommand.Parse(args).InvokeAsync();
 
             if (TryGetPlugins(out var plugins))
             {

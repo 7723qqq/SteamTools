@@ -40,7 +40,7 @@ public sealed partial class DebugPageViewModel : TabItemViewModel
                 ConsoleLogs.Append($"ShowTaskDialogAsync Result: {result}{Environment.NewLine}Text Result: {textModel.Value}{Environment.NewLine}");
                 break;
             case "toast":
-                Toast.Show(title);
+                Toast.Show(ToastIcon.None, title);
                 break;
             case "messagebox":
                 MessageBox.Show(title);

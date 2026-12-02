@@ -27,8 +27,8 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
         set => this.RaiseAndSetIfChanged(ref _SelectFont, value);
     }
 
-    MenuTabItemViewModel _SelectDefaultPage =
-        IViewModelManager.Instance.MainWindow2.TabItems.OfType<MenuTabItemViewModel>().FirstOrDefault(
+    MenuTabItemViewModel? _SelectDefaultPage =
+        IViewModelManager.Instance.MainWindow2?.TabItems.OfType<MenuTabItemViewModel>().FirstOrDefault(
             s =>
             {
                 if (string.IsNullOrEmpty(UISettings.StartDefaultPageName.Value))
@@ -39,7 +39,7 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
             });
 
     [IgnoreDataMember, MPIgnore, MP2Ignore, N_JsonIgnore, S_JsonIgnore]
-    public MenuTabItemViewModel SelectDefaultPage
+    public MenuTabItemViewModel? SelectDefaultPage
     {
         get => _SelectDefaultPage;
         set

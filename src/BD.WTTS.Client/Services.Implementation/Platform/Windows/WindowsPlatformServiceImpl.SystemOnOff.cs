@@ -7,15 +7,22 @@ namespace BD.WTTS.Services.Implementation;
 
 partial class WindowsPlatformServiceImpl
 {
+    SessionEndingEventHandler? sessionEndingHandler;
+
     public void SetSystemSessionEnding(Action action)
     {
-        SystemEvents.SessionEnding += (sender, e) =>
+        if (sessionEndingHandler != null)
+        {
+            SystemEvents.SessionEnding -= sessionEndingHandler;
+        }
+        sessionEndingHandler = (_, e) =>
         {
             if (e.Reason == SessionEndReasons.SystemShutdown)
             {
                 action.Invoke();
             }
         };
+        SystemEvents.SessionEnding += sessionEndingHandler;
     }
 
     /// <summary>
@@ -25,46 +32,53 @@ partial class WindowsPlatformServiceImpl
 
     public async void SetBootAutoStart(bool isAutoStart, string name)
     {
-        if (DesktopBridge.IsRunningAsUwp)
+        try
         {
-            // https://blogs.windows.com/windowsdeveloper/2017/08/01/configure-app-start-log/
-            // https://blog.csdn.net/lh275985651/article/details/109360162
-            // https://www.cnblogs.com/wpinfo/p/uwp_auto_startup.html
-            // 还需要通过 global::Windows.ApplicationModel.AppInstance.GetActivatedEventArgs() 判断为自启时最小化，不能通过参数启动
-            var startupTask = await StartupTask.GetAsync(BootAutoStartTaskId);
-            if (isAutoStart)
+            if (DesktopBridge.IsRunningAsUwp)
             {
-                var startupTaskState = startupTask.State;
-                if (startupTask.State == StartupTaskState.Disabled)
+                // https://blogs.windows.com/windowsdeveloper/2017/08/01/configure-app-start-log/
+                // https://blog.csdn.net/lh275985651/article/details/109360162
+                // https://www.cnblogs.com/wpinfo/p/uwp_auto_startup.html
+                // 还需要通过 global::Windows.ApplicationModel.AppInstance.GetActivatedEventArgs() 判断为自启时最小化，不能通过参数启动
+                var startupTask = await StartupTask.GetAsync(BootAutoStartTaskId);
+                if (isAutoStart)
                 {
-                    startupTaskState = await startupTask.RequestEnableAsync();
+                    var startupTaskState = startupTask.State;
+                    if (startupTask.State == StartupTaskState.Disabled)
+                    {
+                        startupTaskState = await startupTask.RequestEnableAsync();
+                    }
+                    if (startupTaskState != StartupTaskState.Enabled &&
+                        startupTaskState != StartupTaskState.EnabledByPolicy)
+                    {
+                        Toast.Show(ToastIcon.Error,
+                            AppResources.SetBootAutoStartTrueFail_.Format(startupTaskState));
+                    }
                 }
-                if (startupTaskState != StartupTaskState.Enabled &&
-                    startupTaskState != StartupTaskState.EnabledByPolicy)
+                else
                 {
-                    Toast.Show(ToastIcon.Error,
-                        AppResources.SetBootAutoStartTrueFail_.Format(startupTaskState));
+                    startupTask.Disable();
                 }
             }
             else
             {
-                startupTask.Disable();
+                var isPrivilegedProcess = true;
+                if (IsPrivilegedProcess)
+                {
+                    var scheduledTaskService = IScheduledTaskService.Instance;
+                    scheduledTaskService.ThrowIsNull();
+                    scheduledTaskService.SetBootAutoStart(isAutoStart, name, isPrivilegedProcess: isPrivilegedProcess);
+                }
+                else
+                {
+                    var ipc = await IPlatformService.IPCRoot.Instance;
+                    ipc.SetBootAutoStart(isAutoStart, name, isPrivilegedProcess: isPrivilegedProcess);
+                }
             }
         }
-        else
+        catch (Exception ex)
         {
-            var isPrivilegedProcess = true;
-            if (IsPrivilegedProcess)
-            {
-                var scheduledTaskService = IScheduledTaskService.Instance;
-                scheduledTaskService.ThrowIsNull();
-                scheduledTaskService.SetBootAutoStart(isAutoStart, name, isPrivilegedProcess: isPrivilegedProcess);
-            }
-            else
-            {
-                var ipc = await IPlatformService.IPCRoot.Instance;
-                ipc.SetBootAutoStart(isAutoStart, name, isPrivilegedProcess: isPrivilegedProcess);
-            }
+            Log.Error(TAG, ex, nameof(SetBootAutoStart));
         }
     }
 
@@ -75,8 +89,15 @@ partial class WindowsPlatformServiceImpl
     /// </summary>
     async void IPlatformService.SystemLock(int waitSecond)
     {
-        await Task.Delay(waitSecond * 1000);
-        Process2.Start("rundll32.exe", "user32.dll,LockWorkStation", true);
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            Process2.Start("rundll32.exe", "user32.dll,LockWorkStation", true);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(IPlatformService.SystemLock));
+        }
     }
 
     /// <summary>
@@ -85,8 +106,15 @@ partial class WindowsPlatformServiceImpl
     /// <param name="waitSecond">等待秒数</param>
     async void IPlatformService.SystemShutdown(int waitSecond)
     {
-        await Task.Delay(waitSecond * 1000);
-        Process2.Start("shutdown", "/s /t 0", true);
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            Process2.Start("shutdown", "/s /t 0", true);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(IPlatformService.SystemShutdown));
+        }
     }
 
     /// <summary>
@@ -95,8 +123,15 @@ partial class WindowsPlatformServiceImpl
     /// <param name="waitSecond">等待秒数</param>
     async void IPlatformService.SystemSleep(int waitSecond)
     {
-        await Task.Delay(waitSecond * 1000);
-        SetSuspendState(hibernate: false, force: true, wakeupEventsDisabled: false);
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            SetSuspendState(hibernate: false, force: true, wakeupEventsDisabled: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(IPlatformService.SystemSleep));
+        }
     }
 
     /// <summary>
@@ -105,8 +140,15 @@ partial class WindowsPlatformServiceImpl
     /// <param name="waitSecond">等待秒数</param>
     async void IPlatformService.SystemHibernate(int waitSecond)
     {
-        await Task.Delay(waitSecond * 1000);
-        SetSuspendState(hibernate: true, force: true, wakeupEventsDisabled: false);
+        try
+        {
+            await Task.Delay(waitSecond * 1000);
+            SetSuspendState(hibernate: true, force: true, wakeupEventsDisabled: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(IPlatformService.SystemHibernate));
+        }
     }
 
     [LibraryImport("powrprof.dll", SetLastError = true)]

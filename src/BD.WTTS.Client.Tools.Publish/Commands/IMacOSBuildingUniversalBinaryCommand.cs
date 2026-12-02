@@ -70,7 +70,7 @@ partial interface IMacOSBuildingUniversalBinaryCommand : ICommand
                 mX64DiffArm64.Add(item.RelativePath);
         }
 
-        MacOSBuildingUniversalBinaryInfo info = new(mArm64DiffX64, mArm64DiffX64, arm64Info, x64Info);
+        MacOSBuildingUniversalBinaryInfo info = new(mArm64DiffX64, mX64DiffArm64, arm64Info, x64Info);
         Console.WriteLine(info);
     }
 

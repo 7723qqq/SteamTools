@@ -184,6 +184,5 @@ public class OptionsDisplayItem : TemplatedControl
     }
 
     private bool _isPressed;
-    private bool _isExpanded;
     private Border? _layoutRoot;
 }

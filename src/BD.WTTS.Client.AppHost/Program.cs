@@ -565,7 +565,6 @@ static unsafe partial class Program
             return (int)ExitCode.Failure_load_assembly_and_get_function_pointer;
         }
 
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced);
         var exitCode = main(default, default);
         return exitCode;
     }

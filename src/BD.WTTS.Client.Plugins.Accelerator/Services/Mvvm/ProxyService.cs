@@ -29,8 +29,7 @@ public sealed partial class ProxyService
         ProxyDomains
             .Connect()
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Sort(SortExpressionComparer<AccelerateProjectGroupDTO>.Ascending(x => x.Order).ThenBy(x => x.Name))
-            .Bind(out _ProxyDomainsList)
+            .SortAndBind(out _ProxyDomainsList, SortExpressionComparer<AccelerateProjectGroupDTO>.Ascending(x => x.Order).ThenBy(x => x.Name))
             .Subscribe(_ => SelectGroup = ProxyDomains.Items.FirstOrDefault());
 
         //this.WhenValueChanged(x => x.ProxyStatus, false)
@@ -603,7 +602,10 @@ public sealed partial class ProxyService
         try
         {
             if (state is TrayAccelerationSession session)
-                AccelerateTime = Stopwatch.GetElapsedTime(session.StartedTimestamp);
+            {
+                var elapsed = Stopwatch.GetElapsedTime(session.StartedTimestamp);
+                await MainThread2.InvokeOnMainThreadAsync(() => AccelerateTime = elapsed);
+            }
             var now = DateTimeOffset.UtcNow;
             if (now - lastHealthCheck < TimeSpan.FromSeconds(5))
                 return;
@@ -657,8 +659,11 @@ public sealed partial class ProxyService
 
         if (ProxyStatus)
         {
-            ProxyStatus = false;
-            IsAnyProxyScripts = false;
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                ProxyStatus = false;
+                IsAnyProxyScripts = false;
+            });
             autoRecoveryPending = true;
         }
         if (!autoRecoveryPending ||
@@ -669,8 +674,11 @@ public sealed partial class ProxyService
         }
 
         lastRecovery = now;
-        ProxyStarting = true;
-        ProxyStopping = true;
+        await MainThread2.InvokeOnMainThreadAsync(() =>
+        {
+            ProxyStarting = true;
+            ProxyStopping = true;
+        });
         try
         {
             var stopResult = await StopProxyServiceAsync(isRecovery: true);
@@ -681,9 +689,10 @@ public sealed partial class ProxyService
             }
 
             var startResult = await StartProxyServiceAsync();
-            ProxyStatus = await startResult.OnStartedShowToastReturnProxyStatus();
-            autoRecoveryPending = !ProxyStatus;
-            if (ProxyStatus)
+            var newStatus = await startResult.OnStartedShowToastReturnProxyStatus();
+            await MainThread2.InvokeOnMainThreadAsync(() => ProxyStatus = newStatus);
+            autoRecoveryPending = !newStatus;
+            if (newStatus)
             {
                 recoveryBackoff = TimeSpan.FromSeconds(30);
                 lastTokenRefresh = DateTimeOffset.UtcNow;
@@ -700,8 +709,11 @@ public sealed partial class ProxyService
         }
         finally
         {
-            ProxyStarting = false;
-            ProxyStopping = false;
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                ProxyStarting = false;
+                ProxyStopping = false;
+            });
         }
     }
 

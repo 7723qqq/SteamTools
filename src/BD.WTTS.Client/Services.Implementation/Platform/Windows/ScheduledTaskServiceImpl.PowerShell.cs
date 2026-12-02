@@ -56,23 +56,30 @@ partial class ScheduledTaskServiceImpl
     /// <param name="programName"></param>
     static async void SetBootAutoStartByPowerShell(bool isAutoStart, string name, string userId, string userName, string taskName, string programName, bool? isPrivilegedProcess = null)
     {
-        if (isAutoStart)
+        try
         {
-            name = SecurityElement.Escape(name);
-            userId = SecurityElement.Escape(userId);
-            programName = SecurityElement.Escape(programName);
-            var workingDirectory = SecurityElement.Escape(AppContext.BaseDirectory);
-            var arguments = SecurityElement.Escape(IPlatformService.SystemBootRunArguments);
-            if (string.IsNullOrWhiteSpace(userName)) userName = userId;
-            else userName = SecurityElement.Escape(userName);
-            var description = SecurityElement.Escape(GetDescription(name));
-            isPrivilegedProcess ??= WindowsPlatformServiceImpl.IsPrivilegedProcess;
-            var xml = GetScheduledTaskXml(nameof(SetBootAutoStartByPowerShell), description, userName, userId, isPrivilegedProcess.Value, programName, arguments, workingDirectory);
-            await RegisterScheduledTask(taskName, xml);
+            if (isAutoStart)
+            {
+                name = SecurityElement.Escape(name);
+                userId = SecurityElement.Escape(userId);
+                programName = SecurityElement.Escape(programName);
+                var workingDirectory = SecurityElement.Escape(AppContext.BaseDirectory);
+                var arguments = SecurityElement.Escape(IPlatformService.SystemBootRunArguments);
+                if (string.IsNullOrWhiteSpace(userName)) userName = userId;
+                else userName = SecurityElement.Escape(userName);
+                var description = SecurityElement.Escape(GetDescription(name));
+                isPrivilegedProcess ??= WindowsPlatformServiceImpl.IsPrivilegedProcess;
+                var xml = GetScheduledTaskXml(nameof(SetBootAutoStartByPowerShell), description, userName, userId, isPrivilegedProcess.Value, programName, arguments, workingDirectory);
+                await RegisterScheduledTask(taskName, xml);
+            }
+            else
+            {
+                await UnregisterScheduledTask(name, taskName);
+            }
         }
-        else
+        catch (Exception e)
         {
-            await UnregisterScheduledTask(name, taskName);
+            Log.Error(TAG, e, "SetBootAutoStartByPowerShell fail.");
         }
     }
 
@@ -83,11 +90,20 @@ partial class ScheduledTaskServiceImpl
     static async Task RunPowerShellSinglePipeAsync(string arguments)
     {
         Process? process = null;
+        using var localCts = new CancellationTokenSource(9000);
+        var prevCts = Interlocked.Exchange(ref cts_runPowerShellSinglePipe, localCts);
+        if (prevCts != null)
+        {
+            try
+            {
+                prevCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
         try
         {
-            cts_runPowerShellSinglePipe?.Cancel();
-            cts_runPowerShellSinglePipe = new CancellationTokenSource(9000);
-
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
@@ -105,7 +121,7 @@ partial class ScheduledTaskServiceImpl
 
             //var result = reader.ReadToEnd();
 
-            await process.WaitForExitAsync(cts_runPowerShellSinglePipe.Token);
+            await process.WaitForExitAsync(localCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -118,6 +134,7 @@ partial class ScheduledTaskServiceImpl
         }
         finally
         {
+            Interlocked.CompareExchange(ref cts_runPowerShellSinglePipe, null, localCts);
             if (process != null)
             {
                 try
@@ -144,7 +161,6 @@ partial class ScheduledTaskServiceImpl
 
                 }
             }
-            cts_runPowerShellSinglePipe = null;
         }
     }
 }

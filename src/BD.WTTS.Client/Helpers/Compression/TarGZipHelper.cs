@@ -76,45 +76,56 @@ public static class TarGZipHelper
         // 只能用 FileStream 的长度，GZipInputStream.Length 会引发异常
         // https://github.com/icsharpcode/SharpZipLib/blob/v1.3.1/src/ICSharpCode.SharpZipLib/Zip/Compression/Streams/InflaterInputStream.cs#L542
         float length = fs.Length;
-        var isFinish = false;
-        CancellationTokenSource? cts = null;
-        async void ProgressMonitor()
-        {
-            try
-            {
-                while (!isFinish)
-                {
-                    var value = fs.Position / length * maxProgress;
-                    progress!.Report(value);
-                    await Task.Delay(200, cts.Token);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }
         Directory.CreateDirectory(dirPath);
         using var s = new GZipInputStream(fs);
         using var archive = TarArchive.CreateInputTarArchive(s, EncodingCache.UTF8NoBOM);
         if (progressMessage != null) archive.ProgressMessageEvent += progressMessage;
-        var hasProgress = progress != null;
+        var hasProgress = progress != null && length > 0;
+        using var cts = hasProgress ? new CancellationTokenSource() : null;
+        Task? monitorTask = null;
         if (hasProgress)
         {
-            cts = new();
-            try
+            var token = cts!.Token;
+            monitorTask = Task.Run(async () =>
             {
-                Task.Factory.StartNew(ProgressMonitor, cts.Token);
-            }
-            catch (OperationCanceledException)
+                try
+                {
+                    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+                    while (await timer.WaitForNextTickAsync(token))
+                    {
+                        var value = fs.Position / length * maxProgress;
+                        progress!.Report(value);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }, token);
+        }
+        try
+        {
+            archive.ExtractContents(dirPath);
+        }
+        finally
+        {
+            if (hasProgress)
             {
+                cts!.Cancel();
+                if (monitorTask != null)
+                {
+                    try
+                    {
+                        monitorTask.GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }
             }
         }
-        archive.ExtractContents(dirPath);
-        isFinish = true;
-        if (hasProgress)
+        if (progress != null)
         {
-            cts!.Cancel();
-            progress!.Report(maxProgress);
+            progress.Report(maxProgress);
         }
         return true;
     }

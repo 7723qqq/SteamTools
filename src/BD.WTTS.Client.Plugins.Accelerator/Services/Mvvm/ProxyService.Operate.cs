@@ -412,7 +412,7 @@ partial class ProxyService
 #endif
         }
 #if MACOS
-        reverseProxyService.StopProxyAsync().GetAwaiter(); // 停止代理服务
+        await reverseProxyService.StopProxyAsync(); // 停止代理服务
 #else
         await reverseProxyService.StopProxyAsync(); // 停止代理服务
 #endif

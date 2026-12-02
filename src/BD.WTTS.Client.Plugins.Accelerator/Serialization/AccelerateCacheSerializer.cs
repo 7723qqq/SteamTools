@@ -28,9 +28,9 @@ internal static class AccelerateCacheSerializer
 
     // These array slots are the existing MPKey contracts (5 group fields, 14 project fields).
     // Unknown trailing slots are skipped so newer cache files remain readable.
-    sealed class GroupFormatter : IMessagePackFormatter<AccelerateProjectGroupDTO>
+    internal sealed class GroupFormatter : IMessagePackFormatter<AccelerateProjectGroupDTO?>
     {
-        public void Serialize(ref MessagePackWriter writer, AccelerateProjectGroupDTO value, MessagePackSerializerOptions options)
+        public void Serialize(ref MessagePackWriter writer, AccelerateProjectGroupDTO? value, MessagePackSerializerOptions options)
         {
             if (value is null) { writer.WriteNil(); return; }
             writer.WriteArrayHeader(5);
@@ -41,9 +41,9 @@ internal static class AccelerateCacheSerializer
             writer.Write(value.Order);
         }
 
-        public AccelerateProjectGroupDTO Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
+        public AccelerateProjectGroupDTO? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
         {
-            if (reader.TryReadNil()) return null!;
+            if (reader.TryReadNil()) return null;
             var count = reader.ReadArrayHeader();
             options.Security.DepthStep(ref reader);
             try
@@ -67,9 +67,9 @@ internal static class AccelerateCacheSerializer
         }
     }
 
-    sealed class ProjectFormatter : IMessagePackFormatter<AccelerateProjectDTO>
+    internal sealed class ProjectFormatter : IMessagePackFormatter<AccelerateProjectDTO?>
     {
-        public void Serialize(ref MessagePackWriter writer, AccelerateProjectDTO value, MessagePackSerializerOptions options)
+        public void Serialize(ref MessagePackWriter writer, AccelerateProjectDTO? value, MessagePackSerializerOptions options)
         {
             if (value is null) { writer.WriteNil(); return; }
             writer.WriteArrayHeader(14);
@@ -89,9 +89,9 @@ internal static class AccelerateCacheSerializer
             writer.Write(value.Version);
         }
 
-        public AccelerateProjectDTO Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
+        public AccelerateProjectDTO? Deserialize(ref MessagePackReader reader, MessagePackSerializerOptions options)
         {
-            if (reader.TryReadNil()) return null!;
+            if (reader.TryReadNil()) return null;
             var count = reader.ReadArrayHeader();
             options.Security.DepthStep(ref reader);
             try

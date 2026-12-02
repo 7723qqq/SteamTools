@@ -292,7 +292,7 @@ public static class AuthenticatorHelper
                     Order = restore ? x.item.Index : x.index + 1,
                     Name = x.item.Name,
                 }).ToArray(),
-                Answer = answer,
+                Answer = answer ?? string.Empty,
             });
             if (!response.IsSuccess || response.Content == null || !response.Content.Result)
                 throw new InvalidOperationException("Cloud authenticator order could not be synchronized.");
@@ -384,7 +384,8 @@ public static class AuthenticatorHelper
     {
         var exportDto = AuthenticatorPayloadSerializer.ReadCloudToken(authenticatorResponse.Token);
         exportDto.ThrowIsNull();
-        var valueDto = ConvertToAuthenticatorValueDto(exportDto);
+        var valueDto = ConvertToAuthenticatorValueDto(exportDto)
+            ?? throw new NotSupportedException($"Unsupported authenticator platform: {exportDto.Platform}");
         AuthenticatorDTO dto = new AuthenticatorDTO()
         {
             ServerId = authenticatorResponse.Id,

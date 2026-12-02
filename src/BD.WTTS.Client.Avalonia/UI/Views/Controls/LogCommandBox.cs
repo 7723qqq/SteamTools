@@ -13,9 +13,12 @@ public sealed class LogCommandBox : AutoCompleteBox
     {
         MinimumPrefixLength = 1;
         MaxDropDownHeight = 260;
-        TextFilter = static (input, command) => input.StartsWith('/')
-            ? command.AsSpan().TrimStart('/').TrimStart('!').StartsWith(input.AsSpan(1), StringComparison.OrdinalIgnoreCase)
-            : input.StartsWith('!') && command.StartsWith(input, StringComparison.OrdinalIgnoreCase);
+        TextFilter = static (input, command) =>
+            !string.IsNullOrEmpty(input) &&
+            !string.IsNullOrEmpty(command) &&
+            (input.StartsWith('/')
+                ? command.AsSpan().TrimStart('/').TrimStart('!').StartsWith(input.AsSpan(1), StringComparison.OrdinalIgnoreCase)
+                : input.StartsWith('!') && command.StartsWith(input, StringComparison.OrdinalIgnoreCase));
         AddHandler(KeyDownEvent, OnCommandKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnCommandKeyUp, RoutingStrategies.Tunnel);
         LostFocus += (_, _) => sendOnEnterRelease = null;

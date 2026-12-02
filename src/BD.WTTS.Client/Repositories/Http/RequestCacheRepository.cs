@@ -106,11 +106,10 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
         await AttemptAndRetry(async t =>
         {
             t.ThrowIfCancellationRequested();
-            const string sql_ = $"{SQLStrings.Update}[{RequestCache.TableName}] " +
-               $"set [{RequestCache.ColumnName_UsageTime}] = {{0}} " +
-               $"where [{RequestCache.ColumnName_Id}] = '{{1}}'";
-            var sql = string.Format(sql_, DateTimeOffset.Now.Ticks, id);
-            var r = await dbConnection.ExecuteAsync(sql);
+            const string sql = $"{SQLStrings.Update}[{RequestCache.TableName}] " +
+               $"set [{RequestCache.ColumnName_UsageTime}] = ? " +
+               $"where [{RequestCache.ColumnName_Id}] = ?";
+            var r = await dbConnection.ExecuteAsync(sql, DateTimeOffset.UtcNow.Ticks, id);
             return r;
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
@@ -178,46 +177,69 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
     static string UniqueKeyForRequest(string originalRequestUri, HttpRequestMessage request)
     {
         // https://github.com/reactiveui/Fusillade/blob/2.4.67/src/Fusillade/RateLimitedHttpMessageHandler.cs#L54-L89
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA384);
+        AppendUtf8(hasher, originalRequestUri);
+        hasher.AppendData("\r\n"u8);
+        AppendUtf8(hasher, request.Method.Method);
+        hasher.AppendData("\r\n"u8);
+        AppendHeaderValues(hasher, request.Headers.Accept);
+        hasher.AppendData("\r\n"u8);
+        hasher.AppendData("gzip|deflate|br"u8);
+        hasher.AppendData("\r\n"u8);
+        var referrer = request.Headers.Referrer;
+        if (referrer == default)
+            hasher.AppendData("http://example"u8);
+        else
+            AppendUtf8(hasher, referrer.ToString());
+        hasher.AppendData("\r\n"u8);
+        AppendHeaderValues(hasher, request.Headers.UserAgent);
+        hasher.AppendData("\r\n"u8);
+        if (request.Headers.Authorization != null)
+        {
+            var parameter = request.Headers.Authorization.Parameter;
+            if (!string.IsNullOrEmpty(parameter))
+                AppendUtf8(hasher, parameter);
+            AppendUtf8(hasher, request.Headers.Authorization.Scheme);
+            hasher.AppendData("\r\n"u8);
+        }
 
-        using var s = new MemoryStream();
-        s.Write(Encoding.UTF8.GetBytes(originalRequestUri));
-        s.Write("\r\n"u8);
-        s.Write(Encoding.UTF8.GetBytes(request.Method.Method));
-        s.Write("\r\n"u8);
-        static void Write(Stream s, IEnumerable<object> items)
+        Span<byte> hash = stackalloc byte[Hashs.String.Lengths.SHA384];
+        hasher.GetHashAndReset(hash);
+        return Convert.ToHexStringLower(hash);
+
+        static void AppendHeaderValues(IncrementalHash hasher, IEnumerable<object> items)
         {
             foreach (var item in items)
             {
                 var str = item.ToString();
                 if (!string.IsNullOrEmpty(str))
-                    s.Write(Encoding.UTF8.GetBytes(str));
-                s.Write("|"u8);
+                    AppendUtf8(hasher, str);
+                hasher.AppendData("|"u8);
             }
         }
-        Write(s, request.Headers.Accept);
-        s.Write("\r\n"u8);
-        //Write(s, request.Headers.AcceptEncoding); // AcceptEncoding 在 Fetch 中为空，Save 时有值😅
-        s.Write("gzip|deflate|br"u8);
-        s.Write("\r\n"u8);
-        var referrer = request.Headers.Referrer;
-        if (referrer == default)
-            s.Write("http://example"u8);
-        else
-            s.Write(Encoding.UTF8.GetBytes(referrer.ToString()));
-        s.Write("\r\n"u8);
-        Write(s, request.Headers.UserAgent);
-        s.Write("\r\n"u8);
-        if (request.Headers.Authorization != null)
+
+        static void AppendUtf8(IncrementalHash hasher, string value)
         {
-            var parameter = request.Headers.Authorization.Parameter;
-            if (!string.IsNullOrEmpty(parameter))
-                s.Write(Encoding.UTF8.GetBytes(parameter));
-            s.Write(Encoding.UTF8.GetBytes(request.Headers.Authorization.Scheme));
-            s.Write("\r\n"u8);
+            var maxBytes = Encoding.UTF8.GetMaxByteCount(value.Length);
+            if (maxBytes <= 256)
+            {
+                Span<byte> buf = stackalloc byte[maxBytes];
+                var written = Encoding.UTF8.GetBytes(value, buf);
+                hasher.AppendData(buf[..written]);
+            }
+            else
+            {
+                var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(maxBytes);
+                try
+                {
+                    var written = Encoding.UTF8.GetBytes(value, rented);
+                    hasher.AppendData(rented, 0, written);
+                }
+                finally
+                {
+                    System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
         }
-        s.Position = 0;
-        var bytes = SHA384.HashData(s);
-        var str = bytes.ToHexString();
-        return str;
     }
 }

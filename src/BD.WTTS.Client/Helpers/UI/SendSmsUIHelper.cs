@@ -54,35 +54,58 @@ public static class SendSmsUIHelper
             }
         }
 
-        i.CTS?.Cancel();
-        i.CTS = new();
-        var token = i.CTS.Token.Register(() =>
+        try
         {
-            if (!i.Disposed)
+            var prevCts = i.CTS;
+            if (prevCts != null)
             {
-                SetBtnSendSmsCodeText(0);
+                try
+                {
+                    prevCts.Cancel();
+                }
+                finally
+                {
+                    prevCts.Dispose();
+                }
             }
-        }).Token;
-        bool b;
-        do
-        {
-            if (token.IsCancellationRequested) break;
+            var cts = new CancellationTokenSource();
+            i.CTS = cts;
+            var token = cts.Token;
+            using var reg = token.Register(() =>
+            {
+                if (!i.Disposed)
+                {
+                    MainThread2.BeginInvokeOnMainThread(() =>
+                    {
+                        if (!i.Disposed)
+                        {
+                            SetBtnSendSmsCodeText(0);
+                        }
+                    });
+                }
+            });
+            bool b;
+            do
+            {
+                if (token.IsCancellationRequested) break;
 
-            var timeLimit = i.TimeLimit - 1;
-            b = SetBtnSendSmsCodeText(timeLimit);
-#if DEBUG
-            //Toast.Show($"TimeLimit: {i.TimeLimit}");
-#endif
-            try
-            {
-                if (b) await Task.Delay(1000, token);
+                var timeLimit = i.TimeLimit - 1;
+                b = SetBtnSendSmsCodeText(timeLimit);
+                try
+                {
+                    if (b) await Task.Delay(1000, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            while (b);
         }
-        while (b);
+        catch (Exception ex)
+        {
+            Log.Error(nameof(SendSmsUIHelper), ex, nameof(StartSendSmsTimer));
+        }
     }
 
     static async ValueTask<IApiRsp> SendSmsAsync(this IViewModel i, SendSmsRequest request, bool isStartSendSmsTimer)

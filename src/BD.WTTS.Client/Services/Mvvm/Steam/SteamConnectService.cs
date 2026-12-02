@@ -97,16 +97,22 @@ public sealed partial class SteamConnectService
         else if (CopyDownloadState(optional.Value, app))
             DownloadApps.Refresh(optional.Value);
 
-        if (WatchDownloadingSteamAppIds.Contains(app.AppId))
+        bool emptyWatched = false;
+        lock (WatchDownloadingSteamAppIds)
         {
-            if (app.IsDownloading)
-                app.IsWatchDownloading = true;
-            else
+            if (WatchDownloadingSteamAppIds.Contains(app.AppId))
             {
-                WatchDownloadingSteamAppIds.Remove(app.AppId);
-                if (!WatchDownloadingSteamAppIds.Any()) WatchDownloadingComplete();
+                if (app.IsDownloading)
+                    app.IsWatchDownloading = true;
+                else
+                {
+                    WatchDownloadingSteamAppIds.Remove(app.AppId);
+                    emptyWatched = WatchDownloadingSteamAppIds.Count == 0;
+                }
             }
         }
+        if (emptyWatched)
+            WatchDownloadingComplete();
     }
 
     void OnDownloadingAppRemoved(uint appId) => DownloadApps.RemoveKey(appId);
@@ -126,7 +132,10 @@ public sealed partial class SteamConnectService
             SteamApps.Clear();
         }
 
-        WatchDownloadingSteamAppIds.Clear();
+        lock (WatchDownloadingSteamAppIds)
+        {
+            WatchDownloadingSteamAppIds.Clear();
+        }
         DownloadApps.Clear();
         CurrentSteamUser = null;
         IsConnectToSteam = false;
@@ -317,14 +326,16 @@ public sealed partial class SteamConnectService
         if (!stmService.IsRunningSteamProcess && SteamSettings.IsAutoRunSteam.Value)
             stmService.StartSteamWithParameter();
 
-        Task2.InBackground(() =>
+        Task2.InBackground(async () =>
         {
             var observedProcessId = stmService.GetSteamProcessPid();
             while (!disposedValue)
             {
                 try
                 {
-                    if (!TryInitializeSteamConnection(ref observedProcessId, out var connection))
+                    var (initialized, nextObservedPid, connection) = await TryInitializeSteamConnectionAsync(observedProcessId).ConfigureAwait(false);
+                    observedProcessId = nextObservedPid;
+                    if (!initialized)
                         continue;
                     var (user, country, serverTime) = connection;
 
@@ -350,7 +361,8 @@ public sealed partial class SteamConnectService
                 }
                 finally
                 {
-                    Thread.Sleep(3000);
+                    if (!disposedValue)
+                        await Task.Delay(3000).ConfigureAwait(false);
                 }
             }
         }, true);
@@ -361,10 +373,40 @@ public sealed partial class SteamConnectService
     internal bool TryInitializeSteamConnection(ref int observedProcessId,
         out (SteamUser User, string Country, DateTimeOffset ServerTime) connection)
     {
-        connection = default;
+        if (!TryReadNativeSteamSession(ref observedProcessId, out var pathGeneration, out var processId, out var id, out var country, out var serverTime))
+        {
+            connection = default;
+            return false;
+        }
+        var user = swWebService.GetUserInfo(id).GetAwaiter().GetResult();
+        return TryCompleteSteamConnection(pathGeneration, processId, country, serverTime, user, out connection);
+    }
+
+    async ValueTask<(bool Success, int ObservedProcessId, (SteamUser User, string Country, DateTimeOffset ServerTime) Connection)> TryInitializeSteamConnectionAsync(int observedProcessId)
+    {
+        if (!TryReadNativeSteamSession(ref observedProcessId, out var pathGeneration, out var processId, out var id, out var country, out var serverTime))
+        {
+            return (false, observedProcessId, default);
+        }
+        var user = await swWebService.GetUserInfo(id).ConfigureAwait(false);
+        var ok = TryCompleteSteamConnection(pathGeneration, processId, country, serverTime, user, out var connection);
+        return (ok, observedProcessId, connection);
+    }
+
+    bool TryReadNativeSteamSession(ref int observedProcessId,
+        out int pathGeneration,
+        out int processId,
+        out long id,
+        out string country,
+        out DateTimeOffset serverTime)
+    {
+        pathGeneration = Volatile.Read(ref steamPathGeneration);
+        processId = 0;
+        id = 0;
+        country = string.Empty;
+        serverTime = default;
         if (disposedValue) return false;
-        var pathGeneration = Volatile.Read(ref steamPathGeneration);
-        var processId = stmService.GetSteamProcessPid();
+        processId = stmService.GetSteamProcessPid();
         IsRunningSteamProcess = processId != 0;
         if (processId != observedProcessId)
         {
@@ -379,9 +421,6 @@ public sealed partial class SteamConnectService
         if (processId == 0 || IsConnectToSteam || !steamClientGate.Wait(0))
             return false;
 
-        long id;
-        string country;
-        DateTimeOffset serverTime;
         try
         {
             if (!IsDisposedClient) DisposeSteamClient();
@@ -403,7 +442,18 @@ public sealed partial class SteamConnectService
         if (ShouldRefreshGameList(processId, id))
             _ = RefreshGamesListAsync(showToast: false);
 
-        var user = swWebService.GetUserInfo(id).GetAwaiter().GetResult();
+        return true;
+    }
+
+    bool TryCompleteSteamConnection(
+        int pathGeneration,
+        int processId,
+        string country,
+        DateTimeOffset serverTime,
+        SteamUser user,
+        out (SteamUser User, string Country, DateTimeOffset ServerTime) connection)
+    {
+        connection = default;
         var isSteamChinaLauncher = false;
         try
         {
@@ -518,8 +568,11 @@ public sealed partial class SteamConnectService
     public void InitializeDownloadGameList()
     {
         var apps = stmService.GetDownloadingAppList();
-        foreach (var app in apps)
-            app.IsWatchDownloading = WatchDownloadingSteamAppIds.Contains(app.AppId);
+        lock (WatchDownloadingSteamAppIds)
+        {
+            foreach (var app in apps)
+                app.IsWatchDownloading = WatchDownloadingSteamAppIds.Contains(app.AppId);
+        }
 
         DownloadApps.Edit(updater =>
         {
@@ -873,34 +926,32 @@ public sealed partial class SteamConnectService
     {
         #region 通过 WebApi 加载头像图片用户信息
 
-        foreach (var user in SteamUsers.Items)
+        var users = SteamUsers.Items.ToArray();
+        if (users.Length == 0)
+            return;
+
+        await Parallel.ForEachAsync(users, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (user, _) =>
         {
-            var temp = await swWebService.GetUserInfo(user.SteamId64);
+            var temp = await swWebService.GetUserInfo(user.SteamId64).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(temp.SteamID))
             {
-                user.SteamID = temp.SteamID;
-                user.OnlineState = temp.OnlineState;
-                user.MemberSince = temp.MemberSince;
-                user.VacBanned = temp.VacBanned;
-                user.Summary = temp.Summary;
-                user.PrivacyState = temp.PrivacyState;
-                user.AvatarIcon = temp.AvatarIcon;
-                user.AvatarMedium = temp.AvatarMedium;
-                user.AvatarFull = temp.AvatarFull;
-                user.MiniProfile = temp.MiniProfile;
-
-                //if (user.MiniProfile != null && !string.IsNullOrEmpty(user.MiniProfile.AnimatedAvatar))
-                //{
-                //    user.AvatarStream = ImageChannelType.SteamAvatars.GetImageAsync(user.MiniProfile.AnimatedAvatar);
-                //}
-                //else
-                //{
-                //    user.AvatarStream = ImageChannelType.SteamAvatars.GetImageAsync(temp.AvatarFull);
-                //}
+                await MainThread2.InvokeOnMainThreadAsync(() =>
+                {
+                    user.SteamID = temp.SteamID;
+                    user.OnlineState = temp.OnlineState;
+                    user.MemberSince = temp.MemberSince;
+                    user.VacBanned = temp.VacBanned;
+                    user.Summary = temp.Summary;
+                    user.PrivacyState = temp.PrivacyState;
+                    user.AvatarIcon = temp.AvatarIcon;
+                    user.AvatarMedium = temp.AvatarMedium;
+                    user.AvatarFull = temp.AvatarFull;
+                    user.MiniProfile = temp.MiniProfile;
+                });
             }
-        }
+        });
 
-        SteamUsers.Refresh();
+        await MainThread2.InvokeOnMainThreadAsync(() => SteamUsers.Refresh());
 
         #endregion
     }

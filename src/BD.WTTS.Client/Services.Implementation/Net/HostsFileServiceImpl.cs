@@ -8,7 +8,7 @@ namespace BD.WTTS.Services.Implementation;
 
 internal sealed class HostsFileServiceImpl
 #if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
-    : IHostsFileService
+    : IHostsFileService, IDisposable
 #endif
 {
 #if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
@@ -68,28 +68,37 @@ internal sealed class HostsFileServiceImpl
     }
 
 #if WINDOWS
-    bool isWatcherOverlapHostsing;
+    int isWatcherOverlapHostsing;
     DateTime lastWatcherOverlapHostsTime;
     CancellationTokenSource? lastWatcherOverlapHostsTimeCTS;
 
     async Task WatcherOverlapHosts()
     {
-        if (isWatcherOverlapHostsing || watcher == null)
+        if (watcher == null || Interlocked.CompareExchange(ref isWatcherOverlapHostsing, 1, 0) != 0)
             return;
 
-        isWatcherOverlapHostsing = true;
         try
         {
             if (!updateHostsValue.IsEmpty)
             {
                 if (lastWatcherOverlapHostsTime != default && (DateTime.Now - lastWatcherOverlapHostsTime) < TimeSpan.FromSeconds(2.65d))
                 {
-                    lastWatcherOverlapHostsTimeCTS?.Cancel();
-                    lastWatcherOverlapHostsTimeCTS = new();
+                    var cts = new CancellationTokenSource();
+                    var prev = Interlocked.Exchange(ref lastWatcherOverlapHostsTimeCTS, cts);
+                    if (prev != null)
+                    {
+                        try
+                        {
+                            prev.Cancel();
+                        }
+                        finally
+                        {
+                            prev.Dispose();
+                        }
+                    }
                     try
                     {
-                        await Task.Delay(Random2.Next(550, 850), lastWatcherOverlapHostsTimeCTS.Token);
-                        lastWatcherOverlapHostsTimeCTS = null;
+                        await Task.Delay(Random2.Next(550, 850), cts.Token);
                     }
                     catch (TaskCanceledException)
                     {
@@ -98,6 +107,13 @@ internal sealed class HostsFileServiceImpl
                     catch (ObjectDisposedException)
                     {
                         return;
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(Interlocked.CompareExchange(ref lastWatcherOverlapHostsTimeCTS, null, cts), cts))
+                        {
+                            cts.Dispose();
+                        }
                     }
                 }
 
@@ -109,20 +125,60 @@ internal sealed class HostsFileServiceImpl
         }
         finally
         {
-            isWatcherOverlapHostsing = false;
+            Interlocked.Exchange(ref isWatcherOverlapHostsing, 0);
         }
     }
 
     async void Watcher_Deleted(object sender, FileSystemEventArgs e)
     {
-        await WatcherOverlapHosts();
+        try
+        {
+            await WatcherOverlapHosts();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(Watcher_Deleted));
+        }
     }
 
     async void Watcher_Changed(object sender, FileSystemEventArgs e)
     {
-        await WatcherOverlapHosts();
+        try
+        {
+            await WatcherOverlapHosts();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(Watcher_Changed));
+        }
     }
 #endif
+
+    public void Dispose()
+    {
+#if WINDOWS
+        var w = watcher;
+        watcher = null;
+        if (w != null)
+        {
+            w.Changed -= Watcher_Changed;
+            w.Deleted -= Watcher_Deleted;
+            w.Dispose();
+        }
+        var cts = Interlocked.Exchange(ref lastWatcherOverlapHostsTimeCTS, null);
+        if (cts != null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+#endif
+    }
 
     #region Mark
 

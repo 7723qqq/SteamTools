@@ -255,7 +255,7 @@ partial class Startup // 自定义控制台命令参数
                 Console.WriteLine("RootCertificate: ");
                 try
                 {
-                    using X509Certificate2 rootCert = new(CertificateConstants.DefaultPfxFilePath, (string?)null, X509KeyStorageFlags.Exportable);
+                    using var rootCert = X509CertificateLoader.LoadPkcs12FromFile(CertificateConstants.DefaultPfxFilePath, default(string), X509KeyStorageFlags.Exportable);
                     Console.WriteLine("Subject：");
                     Console.WriteLine(rootCert.Subject);
                     Console.WriteLine("SerialNumber：");
@@ -453,7 +453,7 @@ partial class Startup // 自定义控制台命令参数
                             {
                                 plugin.ConfigureServices(ipcProvider!, s);
                             }
-                            catch (Exception ex)
+                            catch
                             {
                                 //GlobalExceptionHandler.Handler(ex, $"{plugin.UniqueEnglishName}.ConfigureRequiredServices");
                             }

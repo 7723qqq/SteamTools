@@ -66,9 +66,17 @@ public class CarouselItems : ItemsControl
         CarouselBannerIndexCommand = ReactiveCommand.Create<int>(CarouselBannerIndex);
     }
 
+    private IDisposable? _itemCountSubscription;
+    private IDisposable? _selectedIndexSubscription;
+
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
+
+        _itemCountSubscription?.Dispose();
+        _itemCountSubscription = null;
+        _selectedIndexSubscription?.Dispose();
+        _selectedIndexSubscription = null;
 
         _carouselControl = e.NameScope.Find<Carousel>("CarouselControl");
         _leftButton = e.NameScope.Find<Button>("Left");
@@ -86,10 +94,10 @@ public class CarouselItems : ItemsControl
 
         if (_carouselControl != null)
         {
-            _carouselControl.GetObservable(Carousel.ItemCountProperty)
+            _itemCountSubscription = _carouselControl.GetObservable(Carousel.ItemCountProperty)
                .Subscribe(_ => SwipersLoad());
 
-            _carouselControl.GetObservable(Carousel.SelectedIndexProperty)
+            _selectedIndexSubscription = _carouselControl.GetObservable(Carousel.SelectedIndexProperty)
               .Subscribe(_ => SwipersLoad());
 
             RefreshItemsSource();
@@ -125,13 +133,17 @@ public class CarouselItems : ItemsControl
     {
         _isAttached = false;
         StopTimer();
+        _itemCountSubscription?.Dispose();
+        _itemCountSubscription = null;
+        _selectedIndexSubscription?.Dispose();
+        _selectedIndexSubscription = null;
         base.OnDetachedFromVisualTree(e);
     }
 
     void UpdateTimer()
     {
         StopTimer();
-        if (!_isAttached || !AutoScroll || AutoScrollInterval == -1)
+        if (!_isAttached || !AutoScroll || AutoScrollInterval <= 0)
             return;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AutoScrollInterval) };
@@ -153,8 +165,11 @@ public class CarouselItems : ItemsControl
     {
         if (sender != _timer || !_isAttached || !AutoScroll)
             return;
-        if (AutoScrollInterval == 0)
+        if (AutoScrollInterval <= 0)
+        {
             StopTimer();
+            return;
+        }
         if (!IsPointerOver)
             SwiperNext();
     }

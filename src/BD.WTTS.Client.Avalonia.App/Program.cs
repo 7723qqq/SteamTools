@@ -247,22 +247,25 @@ partial class Program
 #endif
                 return builder;
             }
+#if DEBUG
             catch (Exception ex)
             {
-#if DEBUG
                 throw new Exception(
                     $"Design.IsDesignMode: {Design.IsDesignMode}, " +
                     $"CallingAssemblyName: {Assembly.GetCallingAssembly().GetName().Name}, " +
                     $"ExecutingAssemblyName: {Assembly.GetExecutingAssembly()}",
                     ex);
-#else
-                throw;
-#endif
             }
+#else
+            catch
+            {
+                throw;
+            }
+#endif
         }
+#if DESIGNER
         catch (Exception? ex)
         {
-#if DESIGNER
             byte counter = 0;
             StringBuilder builder = new();
             do
@@ -287,9 +290,14 @@ partial class Program
                 fileStream.Flush();
                 fileStream.SetLength(fileStream.Position);
             }
-#endif
             throw;
         }
+#else
+        catch
+        {
+            throw;
+        }
+#endif
     }
 
     protected override void StartUIApplication()

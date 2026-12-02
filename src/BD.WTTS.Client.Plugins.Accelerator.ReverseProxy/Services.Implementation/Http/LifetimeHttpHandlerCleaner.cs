@@ -14,6 +14,11 @@ sealed class LifetimeHttpHandlerCleaner
     int trackingEntryCount = 0;
 
     /// <summary>
+    /// 确保同时仅运行一个后台清理循环
+    /// </summary>
+    int cleanupRunning = 0;
+
+    /// <summary>
     /// 监视生命周期的记录队列
     /// </summary>
     private readonly ConcurrentQueue<TrackingEntry> trackingEntries = new();
@@ -32,23 +37,41 @@ sealed class LifetimeHttpHandlerCleaner
     {
         var entry = new TrackingEntry(handler);
         trackingEntries.Enqueue(entry);
+        Interlocked.Increment(ref trackingEntryCount);
 
-        // 从 0 变为 1，要启动清理作业
-        if (Interlocked.Increment(ref trackingEntryCount) == 1)
+        if (Interlocked.CompareExchange(ref cleanupRunning, 1, 0) == 0)
         {
-            StartCleanup();
+            _ = RunCleanupLoopAsync();
         }
     }
 
     /// <summary>
     /// 启动清理作业
     /// </summary>
-    async void StartCleanup()
+    async Task RunCleanupLoopAsync()
     {
-        await Task.Yield();
-        while (Cleanup() == false)
+        try
         {
-            await Task.Delay(CleanupInterval);
+            await Task.Yield();
+            while (true)
+            {
+                if (Cleanup())
+                {
+                    Interlocked.Exchange(ref cleanupRunning, 0);
+                    if (Volatile.Read(ref trackingEntryCount) > 0 &&
+                        Interlocked.CompareExchange(ref cleanupRunning, 1, 0) == 0)
+                    {
+                        continue;
+                    }
+                    break;
+                }
+                await Task.Delay(CleanupInterval).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref cleanupRunning, 0);
+            Debug.WriteLine(ex);
         }
     }
 
@@ -59,11 +82,13 @@ sealed class LifetimeHttpHandlerCleaner
     /// <returns></returns>
     bool Cleanup()
     {
-        var cleanCount = trackingEntries.Count;
+        var cleanCount = Volatile.Read(ref trackingEntryCount);
         for (var i = 0; i < cleanCount; i++)
         {
-            trackingEntries.TryDequeue(out var entry);
-            Debug.Assert(entry != null);
+            if (!trackingEntries.TryDequeue(out var entry))
+            {
+                break;
+            }
 
             if (entry.CanDispose == false)
             {
@@ -72,12 +97,21 @@ sealed class LifetimeHttpHandlerCleaner
             }
 
             entry.Dispose();
-            if (Interlocked.Decrement(ref trackingEntryCount) == 0)
+            if (Interlocked.Decrement(ref trackingEntryCount) <= 0)
             {
                 return true;
             }
         }
-        return false;
+        return Volatile.Read(ref trackingEntryCount) <= 0;
+    }
+
+    public void DisposeAll()
+    {
+        while (trackingEntries.TryDequeue(out var entry))
+        {
+            Interlocked.Decrement(ref trackingEntryCount);
+            entry.Dispose();
+        }
     }
 
     /// <summary>

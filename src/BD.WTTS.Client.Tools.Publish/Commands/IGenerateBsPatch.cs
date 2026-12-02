@@ -103,22 +103,22 @@ interface IGenerateBsPatch : ICommand
             Console.WriteLine("ApplyPath not exists");
             return;
         }
-        var fileStream = File.OpenRead(patchPath);
-        var jsonData = new BrotliStream(fileStream, CompressionMode.Decompress);
-        var dic = await MemoryPackSerializer.DeserializeAsync<Dictionary<string, PatchBundleInfo?>>(jsonData);
+        Dictionary<string, PatchBundleInfo?>? dic;
+        await using (var fileStream = File.OpenRead(patchPath))
+        await using (var jsonData = new BrotliStream(fileStream, CompressionMode.Decompress))
+        {
+            dic = await MemoryPackSerializer.DeserializeAsync<Dictionary<string, PatchBundleInfo?>>(jsonData);
+        }
         if (dic is null)
         {
             Console.WriteLine("Patch Error");
             return;
         }
-        if (!Directory.Exists(saveFilePath))
+        if (Directory.Exists(saveFilePath))
         {
-            Directory.CreateDirectory(saveFilePath);
+            Directory.Delete(saveFilePath, recursive: true);
         }
-        else
-        {
-            Directory.Delete(saveFilePath);
-        }
+        Directory.CreateDirectory(saveFilePath);
         CopyDirectory(applyPath, saveFilePath);
         FileInfo? fileInfo = null;
         foreach (var item in dic.Where(x => x.Value is not null))
@@ -473,15 +473,25 @@ interface IGenerateBsPatch : ICommand
             var fileList = new List<AppPublishFileInfo>();
             IScanPublicDirectoryCommand.ScanPathCore(directoryPath, fileList, null, null);
             using var form = new MultipartFormDataContent();
-            fileList.ForEach(file =>
+            var openedStreams = new List<FileStream>(fileList.Count);
+            try
             {
-                var fileStream = file.FileInfo!.OpenRead();
-                form.Add(new StreamContent(fileStream), file.FileInfo!.Name, file.FileInfo!.Name);
-            });
-            if (form.Count() > 0)
+                foreach (var file in fileList)
+                {
+                    var fileStream = file.FileInfo!.OpenRead();
+                    openedStreams.Add(fileStream);
+                    form.Add(new StreamContent(fileStream), file.FileInfo!.Name, file.FileInfo!.Name);
+                }
+                if (form.Count() > 0)
+                {
+                    using var response = await httpClient.PostAsync($"{BaseUrl}/appver/file/upload", form);
+                    Console.WriteLine(response);
+                }
+            }
+            finally
             {
-                var response = await httpClient.PostAsync($"{BaseUrl}/appver/file/upload", form);
-                Console.WriteLine(response);
+                foreach (var fs in openedStreams)
+                    await fs.DisposeAsync();
             }
         }
         else

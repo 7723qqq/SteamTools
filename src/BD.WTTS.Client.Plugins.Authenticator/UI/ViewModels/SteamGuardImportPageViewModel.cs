@@ -84,8 +84,10 @@ public sealed partial class SteamGuardImportPageViewModel : ViewModelBase
                 deviceId = PhoneImportUuid;
 
             if (string.IsNullOrEmpty(deviceId) || DeviceIdRegex().IsMatch(deviceId) == false)
-                //WinAuthForm.ErrorDialog(this, "Invalid deviceid, expecting \"android:NNNN...\"");
+            {
+                Toast.Show(ToastIcon.Error, "Invalid deviceid, expecting \"android:NNNN...\"");
                 return;
+            }
 
             // check the steamguard
             byte[] secret;
@@ -128,6 +130,6 @@ public sealed partial class SteamGuardImportPageViewModel : ViewModelBase
         }
     }
 
-    [GeneratedRegex("android:[0-9abcdef-]+", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex("^android:[0-9a-f-]+$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex DeviceIdRegex();
 }

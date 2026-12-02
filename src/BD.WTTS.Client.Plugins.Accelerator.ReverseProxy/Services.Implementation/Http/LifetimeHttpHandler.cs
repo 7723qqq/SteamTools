@@ -33,4 +33,10 @@ sealed class LifetimeHttpHandler : DelegatingHandler
     {
         // 这里不释放资源
     }
+
+    internal void DisposeCore()
+    {
+        timer.Dispose();
+        InnerHandler?.Dispose();
+    }
 }

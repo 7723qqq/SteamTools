@@ -29,56 +29,75 @@ abstract class TcpInterceptor : ITcpInterceptor
     /// <param name="cancellationToken"></param>
     /// <returns></returns>
     /// <exception cref="Win32Exception"></exception>
-    public async Task InterceptAsync(CancellationToken cancellationToken)
+    public Task InterceptAsync(CancellationToken cancellationToken)
     {
         if (oldServerPort == newServerPort)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        await Task.Yield();
-
-        var handle = WinDivert.WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertOpenFlags.None);
-        if (handle == new IntPtr(unchecked((long)ulong.MaxValue)))
+        return Task.Factory.StartNew(() =>
         {
-            throw new Win32Exception();
-        }
-
-        if (Socket.OSSupportsIPv4)
-        {
-            logger.LogInformation($"{IPAddress.Loopback}:{oldServerPort} <=> {IPAddress.Loopback}:{newServerPort}");
-        }
-        if (Socket.OSSupportsIPv6)
-        {
-            logger.LogInformation($"{IPAddress.IPv6Loopback}:{oldServerPort} <=> {IPAddress.IPv6Loopback}:{newServerPort}");
-        }
-        cancellationToken.Register(hwnd => WinDivert.WinDivertClose((IntPtr)hwnd!), handle);
-
-        var packetLength = 0U;
-        using WinDivertBuffer winDivertBuffer = new();
-        WinDivertAddress winDivertAddress = default;
-
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            winDivertAddress.Reset();
-            if (WinDivert.WinDivertRecv(handle, winDivertBuffer, ref winDivertAddress, ref packetLength) == false)
+            var handle = WinDivert.WinDivertOpen(filter, WinDivertLayer.Network, 0, WinDivertOpenFlags.None);
+            if (handle == new IntPtr(unchecked((long)ulong.MaxValue)))
             {
                 throw new Win32Exception();
             }
 
+            if (Socket.OSSupportsIPv4)
+            {
+                logger.LogInformation($"{IPAddress.Loopback}:{oldServerPort} <=> {IPAddress.Loopback}:{newServerPort}");
+            }
+            if (Socket.OSSupportsIPv6)
+            {
+                logger.LogInformation($"{IPAddress.IPv6Loopback}:{oldServerPort} <=> {IPAddress.IPv6Loopback}:{newServerPort}");
+            }
+
+            var closed = 0;
+            void CloseHandle()
+            {
+                if (Interlocked.Exchange(ref closed, 1) == 0)
+                {
+                    WinDivert.WinDivertClose(handle);
+                }
+            }
+
+            using var registration = cancellationToken.Register(CloseHandle);
             try
             {
-                ModifyTcpPacket(winDivertBuffer, ref winDivertAddress, ref packetLength);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex.Message);
+                var packetLength = 0U;
+                using WinDivertBuffer winDivertBuffer = new();
+                WinDivertAddress winDivertAddress = default;
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    winDivertAddress.Reset();
+                    if (WinDivert.WinDivertRecv(handle, winDivertBuffer, ref winDivertAddress, ref packetLength) == false)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            break;
+                        throw new Win32Exception();
+                    }
+
+                    try
+                    {
+                        ModifyTcpPacket(winDivertBuffer, ref winDivertAddress, ref packetLength);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex.Message);
+                    }
+                    finally
+                    {
+                        WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress);
+                    }
+                }
             }
             finally
             {
-                WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress);
+                CloseHandle();
             }
-        }
+        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     /// <summary>

@@ -50,16 +50,19 @@ public sealed class DownloadPageViewModel : ViewModelBase
             .Subscribe(changes =>
             {
                 var watchedIds = SteamConnection.WatchDownloadingSteamAppIds;
-                foreach (var change in changes)
+                lock (watchedIds)
                 {
-                    // A finished download can leave this list before the service checks the watched ID.
-                    // Collection changes only affect the checkbox presentation, not the watch list.
-                    if (change.Reason != ListChangeReason.Refresh) continue;
-                    var app = change.Item.Current;
-                    if (app.IsWatchDownloading)
-                        watchedIds.Add(app.AppId);
-                    else
-                        watchedIds.Remove(app.AppId);
+                    foreach (var change in changes)
+                    {
+                        // A finished download can leave this list before the service checks the watched ID.
+                        // Collection changes only affect the checkbox presentation, not the watch list.
+                        if (change.Reason != ListChangeReason.Refresh) continue;
+                        var app = change.Item.Current;
+                        if (app.IsWatchDownloading)
+                            watchedIds.Add(app.AppId);
+                        else
+                            watchedIds.Remove(app.AppId);
+                    }
                 }
                 if (!changingSelection)
                     UpdateSelectionState();

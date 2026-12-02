@@ -70,9 +70,9 @@ public static class SystemWebExtensions
     public static string? Action(this IUrlHelper helper, string action, QueryString values)
     {
         var url = helper.Action(action);
-        if (values.HasValue)
+        if (url != null && values.HasValue)
         {
-            var length = url.Length + values.Value!.Length;
+            var length = url.Length + values.Value.Length;
             return new StringBuilder(length)
                .Append(url)
                .Append(values.Value)

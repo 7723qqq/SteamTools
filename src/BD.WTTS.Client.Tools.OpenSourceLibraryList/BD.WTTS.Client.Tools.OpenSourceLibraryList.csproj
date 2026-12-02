@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<AssemblyName>pub</AssemblyName>
+		<AssemblyName>osl</AssemblyName>
 		<OutputType>Exe</OutputType>
 		<ApplicationIcon>..\..\res\icons\app\v3\Icon.ico</ApplicationIcon>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>

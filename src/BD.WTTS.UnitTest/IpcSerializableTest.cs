@@ -105,7 +105,7 @@ public sealed class IpcSerializableTest
             {
                 foreach (var m in item.Value)
                 {
-                    TestContext.WriteLine(m.ToString());
+                    TestContext.Out.WriteLine(m.ToString());
                 }
                 Assert.Fail(item.Key.FullName ?? "item.Key.FullName is null");
             }

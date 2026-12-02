@@ -68,11 +68,18 @@ public sealed partial class AdvertiseService : ReactiveObject
 
     public async void InitAdvertise()
     {
-        if (IsInitialized == false)
+        try
         {
-            await RefrshAdvertiseAsync();
-            IsInitialized = true;
-            CheckShow();
+            if (IsInitialized == false)
+            {
+                await RefrshAdvertiseAsync();
+                IsInitialized = true;
+                CheckShow();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(nameof(InitAdvertise), ex, nameof(InitAdvertise));
         }
     }
 
@@ -83,11 +90,13 @@ public sealed partial class AdvertiseService : ReactiveObject
 
         if (result.IsSuccess && result.Content != null)
         {
-            HorizontalBannerAdvertisements = null;
-            HorizontalBannerAdvertisements = new ObservableCollection<AdvertisementDTO>(result.Content.Where(x => x.Standard == AdvertisementOrientation.Horizontal).OrderBy(x => x.Order));
-
-            VerticalBannerAdvertisements = null;
-            VerticalBannerAdvertisements = new ObservableCollection<AdvertisementDTO>(result.Content.Where(x => x.Standard == AdvertisementOrientation.Vertical).OrderBy(x => x.Order));
+            var horizontal = new ObservableCollection<AdvertisementDTO>(result.Content.Where(x => x.Standard == AdvertisementOrientation.Horizontal).OrderBy(x => x.Order));
+            var vertical = new ObservableCollection<AdvertisementDTO>(result.Content.Where(x => x.Standard == AdvertisementOrientation.Vertical).OrderBy(x => x.Order));
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                HorizontalBannerAdvertisements = horizontal;
+                VerticalBannerAdvertisements = vertical;
+            });
         }
         else
         {

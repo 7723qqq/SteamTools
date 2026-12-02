@@ -38,9 +38,12 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 #if WINDOWS
         if (platform.UniqueIdType is UniqueIdType.REGKEY && !string.IsNullOrEmpty(platform.UniqueIdPath))
         {
-            var uniqueId = JTokenHelper.ReadDict(platform.FullName).FirstOrDefault(x => x.Value == accName).Key;
+            var uniqueId = JTokenHelper.ReadDict(platform.IdsJsonPath).FirstOrDefault(x => x.Value == accName).Key;
+            var regPath = platform.UniqueIdPath.StartsWith("REG:", StringComparison.Ordinal)
+                ? platform.UniqueIdPath[4..]
+                : platform.UniqueIdPath;
 
-            if (!string.IsNullOrEmpty(uniqueId) && !IRegistryService.Instance.SetRegistryKey(platform.UniqueIdPath, uniqueId)) // Remove "REG:" and read data
+            if (!string.IsNullOrEmpty(uniqueId) && !IRegistryService.Instance.SetRegistryKey(regPath, uniqueId)) // Remove "REG:" and read data
             {
                 Toast.Show(ToastIcon.Info, AppResources.Info_AccountAlreadyLogin);
                 return false;
@@ -334,6 +337,11 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
                     AppResources.Error_EndProcessFailed_.Format(platform.FullName));
                 return false;
             }
+            finally
+            {
+                foreach (var process in processes)
+                    process.Dispose();
+            }
         }
 
         return true;
@@ -404,7 +412,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         if (string.IsNullOrEmpty(platform.ExePath)) return false;
         try
         {
-            Process2.Start(platform.ExePath, platform.ExeExtraArgs, useShellExecute: true);
+            using var _ = Process2.Start(platform.ExePath, platform.ExeExtraArgs, useShellExecute: true);
         }
         catch (Exception ex)
         {
@@ -562,7 +570,10 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
                 // Save if it's JUST getting the value
                 if (!accFile.StartsWith("JSON_SELECT_"))
+                {
                     JTokenHelper.SaveJsonFile(Path.Combine(localCachePath, savedFile), originalValue);
+                    continue;
+                }
 
                 // Otherwise, if it's selecting a part of it
                 string delimiter;
@@ -577,7 +588,9 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
                     firstResult = false;
                 }
 
-                var originalValueString = (string)originalValue;
+                var originalValueString = originalValue.ToString();
+                if (string.IsNullOrEmpty(originalValueString))
+                    continue;
                 originalValueString = IOPath.CleanPathIlegalCharacter(firstResult ? originalValueString.Split(delimiter).First() : originalValueString.Split(delimiter).Last());
 
                 IOPath.DirCreateByNotExists(localCachePath);

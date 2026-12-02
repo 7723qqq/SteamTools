@@ -41,10 +41,17 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 
     public virtual async void OnMainOpenTryShowNewVersionWindow()
     {
-        if (ShowNewVersionWindowOnMainOpen)
+        try
         {
-            ShowNewVersionWindowOnMainOpen = false;
-            await ShowNewVersionWindowAsync();
+            if (ShowNewVersionWindowOnMainOpen)
+            {
+                ShowNewVersionWindowOnMainOpen = false;
+                await ShowNewVersionWindowAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(TAG, ex, nameof(OnMainOpenTryShowNewVersionWindow));
         }
     }
 
@@ -118,15 +125,22 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     /// </summary>
     protected virtual async void OnExistNewVersion()
     {
-        var hasActiveWindow = HasActiveWindow();
-        if (hasActiveWindow)
+        try
         {
-            await ShowNewVersionWindowAsync();
+            var hasActiveWindow = HasActiveWindow();
+            if (hasActiveWindow)
+            {
+                await ShowNewVersionWindowAsync();
+            }
+            else
+            {
+                ShowNewVersionWindowOnMainOpen = true;
+                ShowNewVersionNotifyAsync();
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowNewVersionWindowOnMainOpen = true;
-            ShowNewVersionNotifyAsync();
+            Log.Error(TAG, ex, nameof(OnExistNewVersion));
         }
     }
 
@@ -149,63 +163,67 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 
         if (isCheckUpdateing) return;
         isCheckUpdateing = true;
-
-        var platform = DeviceInfo2.Platform();
-        var deviceIdiom = DeviceInfo2.Idiom();
-        if (deviceIdiom == DeviceIdiom.Tablet && platform == Platform.Apple)
+        try
         {
-            deviceIdiom = DeviceIdiom.Phone;
-        }
-        var osVersion = OSVersion;
-        var architecture = OperatingSystem2.IsWindows() ?
-            RuntimeInformation.ProcessArchitecture :
-            RuntimeInformation.OSArchitecture;
-        var deploymentMode = application.DeploymentMode;
-        var rsp = await client.Version.CheckUpdate(
-            platform, deviceIdiom,
-            osVersion,
-            architecture,
-            deploymentMode);
-        if (rsp.IsSuccess)
-        {
-            static bool IsNewVersion(AppVersionDTO? value)
+            var platform = DeviceInfo2.Platform();
+            var deviceIdiom = DeviceInfo2.Idiom();
+            if (deviceIdiom == DeviceIdiom.Tablet && platform == Platform.Apple)
             {
-                if (value.HasValue())
-                {
-                    if (value.Version != AssemblyInfo.FileVersion)
-                    {
-                        if (Version.TryParse(value.Version, out var newVersion) &&
-                            Version.TryParse(AssemblyInfo.FileVersion, out var thisVersion))
-                        {
-                            if (newVersion <= thisVersion)
-                            {
-                                return false;
-                            }
-                        }
-                        return true;
-                    }
-                }
-                return false;
+                deviceIdiom = DeviceIdiom.Phone;
             }
-
-            if (!IsNewVersion(rsp.Content))
+            var osVersion = OSVersion;
+            var architecture = OperatingSystem2.IsWindows() ?
+                RuntimeInformation.ProcessArchitecture :
+                RuntimeInformation.OSArchitecture;
+            var deploymentMode = application.DeploymentMode;
+            var rsp = await client.Version.CheckUpdate(
+                platform, deviceIdiom,
+                osVersion,
+                architecture,
+                deploymentMode);
+            if (rsp.IsSuccess)
             {
-                IsExistUpdate = false;
-                if (showIsExistUpdateFalse) toast.Show(ToastIcon.None, AppResources.IsExistUpdateFalse);
+                static bool IsNewVersion(AppVersionDTO? value)
+                {
+                    if (value.HasValue())
+                    {
+                        if (value.Version != AssemblyInfo.FileVersion)
+                        {
+                            if (Version.TryParse(value.Version, out var newVersion) &&
+                                Version.TryParse(AssemblyInfo.FileVersion, out var thisVersion))
+                            {
+                                if (newVersion <= thisVersion)
+                                {
+                                    return false;
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                if (!IsNewVersion(rsp.Content))
+                {
+                    IsExistUpdate = false;
+                    if (showIsExistUpdateFalse) toast.Show(ToastIcon.None, AppResources.IsExistUpdateFalse);
+                }
+                else
+                {
+                    IsExistUpdate = true;
+                    NewVersionInfo = rsp.Content;
+                    OnExistNewVersion();
+                }
             }
             else
             {
-                IsExistUpdate = true;
-                NewVersionInfo = rsp.Content;
-                OnExistNewVersion();
+                // ServerApiClient 错误已由全局处理
             }
         }
-        else
+        finally
         {
-            // ServerApiClient 错误已由全局处理
+            isCheckUpdateing = false;
         }
-
-        isCheckUpdateing = false;
     }
 
     static bool isDownloading;
@@ -319,8 +337,9 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
             throw new PlatformNotSupportedException();
 
         isDownloading = true;
-
-        var newVersionInfo = NewVersionInfo;
+        try
+        {
+            var newVersionInfo = NewVersionInfo;
 
         if (newVersionInfo.HasValue())
         {
@@ -493,10 +512,20 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
             }
         }
 
-    end: isDownloading = false;
-        if (!isCallOverwriteUpgrade)
+    end:;
+        }
+        catch (Exception ex)
         {
-            IsNotStartUpdateing = true;
+            Log.Error(TAG, ex, nameof(DownloadUpdate));
+            Fail(FailCode.DownloadUpdateFail);
+        }
+        finally
+        {
+            isDownloading = false;
+            if (!isCallOverwriteUpgrade)
+            {
+                IsNotStartUpdateing = true;
+            }
         }
         void Fail(FailCode failCode, params string[] args)
         {
@@ -570,16 +599,17 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 
         static async void OverwriteUpgradePrivate(string dirPath)
         {
-            var path = dirPath.TrimEnd(Path.DirectorySeparatorChar);
-
-            byte[]? sha384Data = null;
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            try
             {
-                sha384Data = SHA384.HashData(stream);
+                var path = dirPath.TrimEnd(Path.DirectorySeparatorChar);
+                var sha384Data = IAppUpdateService.ComputeUpdatePackageSha384(path);
+                var platformService = await IPlatformService.IPCRoot.Instance;
+                platformService.SetUpdatePackageInfo(path, sha384Data);
             }
-
-            var platformService = await IPlatformService.IPCRoot.Instance;
-            platformService.SetUpdatePackageInfo(path, sha384Data);
+            catch (Exception ex)
+            {
+                Log.Error(TAG, ex, nameof(OverwriteUpgradePrivate));
+            }
         }
     }
 
