@@ -42,13 +42,12 @@ static class ScriptRequestHeaderHelper
     /// </remarks>
     public static void ApplyScriptHeader(HttpRequestMessage request, string headerName, StringValues headerValue)
     {
-        if (headerName.Equals("referer", StringComparison.OrdinalIgnoreCase))
+        if (headerName.Equals("referer", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate(headerValue.ToString(), UriKind.Absolute, out var refererUri))
         {
-            // Referer 由客户端提供，格式非法时忽略而不是中断整个请求
-            if (Uri.TryCreate(headerValue.ToString(), UriKind.Absolute, out var refererUri))
-            {
-                request.Headers.Referrer = refererUri;
-            }
+            // Referer 由客户端提供，格式非法时落到下面原样转发，不中断整个请求
+            request.Headers.Referrer = refererUri;
+            return; // 避免同一个 Referer 头发两次
         }
 
         request.Headers.TryAddWithoutValidation(headerName, (IEnumerable<string?>)headerValue);

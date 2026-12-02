@@ -72,16 +72,28 @@ public sealed class RP01ScriptRequestHeaderTest
         ScriptRequestHeaderHelper.ApplyScriptHeader(
             request, "referer", new StringValues("https://steamcommunity.com/"));
 
-        Assert.That(request.Headers.Referrer, Is.EqualTo(new Uri("https://steamcommunity.com/")));
+        Assert.Multiple(() =>
+        {
+            Assert.That(request.Headers.Referrer, Is.EqualTo(new Uri("https://steamcommunity.com/")));
+            // 设置 Referrer 成功后不能再原样转发同名头，否则出站请求会发出两个 Referer 值
+            Assert.That(request.Headers.GetValues("Referer").Count(), Is.EqualTo(1));
+        });
     }
 
     [Test]
-    public void InvalidRefererDoesNotThrow()
+    public void InvalidRefererIsForwardedVerbatimExactlyOnceWithoutThrowing()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
 
         Assert.DoesNotThrow(() => ScriptRequestHeaderHelper.ApplyScriptHeader(
             request, "referer", new StringValues("not a uri")));
+
+        Assert.Multiple(() =>
+        {
+            // 解析失败时保持原有容错行为：原样转发(用 NonValidated 读未经解析的原始值)，且只出现一次
+            Assert.That(request.Headers.NonValidated["Referer"].ToString(), Is.EqualTo("not a uri"));
+            Assert.That(request.Headers.GetValues("Referer").Count(), Is.EqualTo(1));
+        });
     }
 
     [Test]
