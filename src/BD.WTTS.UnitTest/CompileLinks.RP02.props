@@ -1,0 +1,8 @@
+<Project>
+  <ItemGroup>
+    <!-- RP02: 域名表达式判定逻辑，依赖只有 BD.Common 的 DomainPattern，可独立链接进测试程序集 -->
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Models\DomainPatternHelper.cs">
+      <LinkBase>Models</LinkBase>
+    </Compile>
+  </ItemGroup>
+</Project>

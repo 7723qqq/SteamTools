@@ -1,0 +1,14 @@
+<Project>
+  <ItemGroup>
+    <!-- RP01 回归测试需要链接的生产源码 -->
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Services.Implementation\HttpServer\Middleware\ScriptRequestHeaderHelper.cs">
+      <LinkBase>Services.Implementation\HttpServer\Middleware</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Services.Implementation\CookieHttpClient.cs">
+      <LinkBase>Services.Implementation</LinkBase>
+    </Compile>
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Services\Certificate\ICertificateManager.cs">
+      <LinkBase>Services\Certificate</LinkBase>
+    </Compile>
+  </ItemGroup>
+</Project>

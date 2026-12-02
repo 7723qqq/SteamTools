@@ -64,7 +64,10 @@ try
 catch (Exception ex)
 {
     Console.WriteLine(ex.ToString());
+#if DEBUG
+    // 仅调试时等待按键，发布版必须立即以 500 退出，否则子进程会一直挂着
     Console.ReadLine();
+#endif
     return 500;
 }
 finally
