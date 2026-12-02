@@ -314,7 +314,6 @@ public class ItemDragBehavior : Behavior<Control>
                 var targetContainer = _itemsControl.ContainerFromIndex(i);
                 if (targetContainer?.RenderTransform is null || ReferenceEquals(targetContainer, _draggedContainer))
                 {
-                    i++;
                     continue;
                 }
 
