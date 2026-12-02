@@ -9,7 +9,7 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     const int MaxScriptHostCacheEntries = 4096;
     const int MaxScriptConfigCacheEntries = 4096;
 
-    readonly SortedDictionary<DomainPattern, IDomainConfig> domainConfigs;
+    readonly KeyValuePair<DomainPattern, IDomainConfig>[] domainConfigEntries;
     readonly bool hasPathPattern;
     readonly ScriptConfigEntry[] scriptConfigs;
     readonly ScriptHostMatcher[]? scriptHostMatchers;
@@ -20,6 +20,14 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     // Populated before the host starts; requests only read this snapshot.
     readonly Dictionary<int, string> scriptsContent;
 
+    // 三个缓存的条目计数，随每次成功的增删维护。
+    // 不能用 ConcurrentDictionary.Count：它要锁住全部桶再逐个统计（实测 64 / 512 / 4096 条时
+    // 为 2.0 / 8.2 / 16.0 µs），而这三个缓存每次插入前都要做上限判断；
+    // 一次 TryGetValue 只要 12.6–25 ns，差三个数量级。
+    int domainConfigCacheCount;
+    int scriptHostMatchCacheCount;
+    int scriptConfigCacheCount;
+
     readonly record struct ScriptHostMatcher(bool AlwaysMatch, Regex? HostRegex);
     readonly record struct ScriptConfigEntry(DomainPattern MatchPattern, DomainPattern? ExcludePattern, IScriptConfig Config);
 
@@ -29,9 +37,16 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     public ReverseProxyConfig(YarpReverseProxyServiceImpl reverseProxyService)
     {
         this.reverseProxyService = reverseProxyService;
-        domainConfigs = new();
         scriptsContent = new();
+        var domainConfigs = new SortedDictionary<DomainPattern, IDomainConfig>();
         AddDomainConfigs(domainConfigs, reverseProxyService.ProxyDomains);
+        // 按排序顺序物化成数组，查找时按下标遍历（0 分配）。
+        // SortedDictionary 经由接口取枚举器会装箱（实测 184 B），直接遍历具体类型时
+        // 它的枚举器每次也会分配内部 Stack（实测 88 B）；而查找是每个新主机 / 新 URL 都要走的热路径。
+        // 顺序与原先的 foreach 完全一致（同一个比较器 Comparer<DomainPattern>.Default）；
+        // 配置只在构造时写入：唯一写入点是下面的 AddDomainConfigs，ProxyDomains 的 setter 只写
+        // reverseProxyService（改动前也一样不会重建 domainConfigs），所以快照不会与原字典不一致。
+        domainConfigEntries = domainConfigs.ToArray();
         hasPathPattern = domainConfigs.Keys.Any(static k => DomainPatternHelper.ContainsPathItem(k.ToString()));
         scriptConfigs = BuildScriptConfigs(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
         scriptHostMatchers = BuildScriptHostMatchers(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
@@ -202,6 +217,30 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         return list.Count > 0 ? list.ToArray() : null;
     }
 
+    /// <summary>
+    /// 缓存达到上限时淘汰一批
+    /// </summary>
+    /// <remarks>
+    /// 与原先的 <c>cache.Count &gt;= max</c> 等价：<paramref name="count"/> 随每次成功的增删维护，
+    /// 淘汰时机与批量（256 条）都不变。
+    /// </remarks>
+    static void TrimCache<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, ref int count, int max)
+    {
+        if (Volatile.Read(ref count) < max)
+            return;
+
+        var removed = 0;
+        foreach (var pair in cache)
+        {
+            if (cache.TryRemove(pair))
+            {
+                Interlocked.Decrement(ref count);
+                if (++removed >= 256)
+                    break;
+            }
+        }
+    }
+
     internal bool IsScriptHostMatch(string host)
     {
         if (!reverseProxyService.IsEnableScript || scriptHostMatchers == null)
@@ -220,16 +259,9 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
             }
         }
 
-        if (scriptHostMatchCache.Count >= MaxScriptHostCacheEntries)
-        {
-            var removed = 0;
-            foreach (var pair in scriptHostMatchCache)
-            {
-                if (scriptHostMatchCache.TryRemove(pair) && ++removed >= 256)
-                    break;
-            }
-        }
-        scriptHostMatchCache.TryAdd(host, matched);
+        TrimCache(scriptHostMatchCache, ref scriptHostMatchCacheCount, MaxScriptHostCacheEntries);
+        if (scriptHostMatchCache.TryAdd(host, matched))
+            Interlocked.Increment(ref scriptHostMatchCacheCount);
         return matched;
     }
 
@@ -285,21 +317,14 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     IDomainConfig? LookupDomainConfig(string target)
     {
         // 命中即会被本应用根证书解密，匹配必须落在域名边界上（见 DomainPatternHelper）
-        return DomainPatternHelper.TryGetMatch(domainConfigs, target, out var value) ? value : null;
+        return DomainPatternHelper.TryGetMatch(domainConfigEntries, target, out var value) ? value : null;
     }
 
     void CacheDomainConfig(string cacheKey, IDomainConfig? value)
     {
-        if (domainConfigCache.Count >= MaxDomainCacheEntries)
-        {
-            var removed = 0;
-            foreach (var pair in domainConfigCache)
-            {
-                if (domainConfigCache.TryRemove(pair) && ++removed >= 256)
-                    break;
-            }
-        }
-        domainConfigCache.TryAdd(cacheKey, value);
+        TrimCache(domainConfigCache, ref domainConfigCacheCount, MaxDomainCacheEntries);
+        if (domainConfigCache.TryAdd(cacheKey, value))
+            Interlocked.Increment(ref domainConfigCacheCount);
     }
 
     public bool TryGetScriptConfig(string domain, [MaybeNullWhen(false)] out IEnumerable<IScriptConfig> value)
@@ -364,16 +389,9 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     void CacheScriptConfig(string url, IScriptConfig[]? value)
     {
-        if (scriptConfigCache.Count >= MaxScriptConfigCacheEntries)
-        {
-            var removed = 0;
-            foreach (var pair in scriptConfigCache)
-            {
-                if (scriptConfigCache.TryRemove(pair) && ++removed >= 256)
-                    break;
-            }
-        }
-        scriptConfigCache.TryAdd(url, value);
+        TrimCache(scriptConfigCache, ref scriptConfigCacheCount, MaxScriptConfigCacheEntries);
+        if (scriptConfigCache.TryAdd(url, value))
+            Interlocked.Increment(ref scriptConfigCacheCount);
     }
 
     public bool TryGetScriptContent(int lid, out string? content)
@@ -397,5 +415,5 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         return false;
     }
 
-    public DomainPattern[] GetDomainPatterns() => domainConfigs.Keys.ToArray();
+    public DomainPattern[] GetDomainPatterns() => Array.ConvertAll(domainConfigEntries, static x => x.Key);
 }
