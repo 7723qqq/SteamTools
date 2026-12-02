@@ -13,10 +13,15 @@ namespace BD.WTTS.UnitTest;
 /// 一次 <c>TryGetValue</c> 只要 12.6–25 ns。改为随增删维护的 Interlocked 计数。
 /// </para>
 /// <para>
-/// 淘汰阈值（4096）与批量（256）都不变，下面用真实的 <c>CacheDnsResult</c> /
-/// <c>InvalidateDns</c> / <c>ClearDnsCache</c> 路径断言计数与字典条目数始终一致。
-/// <c>ReverseProxyConfig</c> 的三个缓存是同一套写法，但它依赖 <c>YarpReverseProxyServiceImpl</c>，
-/// 链接不进测试程序集，这里覆盖的是同形状的 <c>DnsAnalysisServiceImpl</c>。
+/// 淘汰阈值（4096）与批量（256）都不变。计数与条目数的一致性由 <c>dnsCacheLock</c> 保证：
+/// <c>dnsCache</c> 的每一次写入（新增 / 覆盖 / 淘汰 / 清空）都在同一个临界区里更新计数。
+/// 下面除了单线程的精确断言，还并发交错 <c>ClearDnsCache</c> / <c>InvalidateDns</c> /
+/// <c>CacheDnsResult</c>，断言计数不为负、不偏小、不突破上限。
+/// </para>
+/// <para>
+/// <c>ReverseProxyConfig</c> 的三个缓存是无锁计数（每个缓存只有 <c>TryAdd</c> 一个写入点、
+/// 没有 <c>Clear</c>、递减只在 <c>TryRemove</c> 成功分支），写法不同；它依赖
+/// <c>YarpReverseProxyServiceImpl</c>，链接不进测试程序集。
 /// </para>
 /// </remarks>
 [NonParallelizable]
@@ -153,6 +158,91 @@ public sealed class PERF18DnsCacheTrimTest
         {
             Assert.That(cache.Count, Is.EqualTo(1));
             Assert.That(GetCount(service), Is.EqualTo(1));
+        });
+    }
+
+    /// <summary>
+    /// 清空与并发移除 / 写入交错：计数不能为负，也不能比条目数少
+    /// </summary>
+    /// <remarks>
+    /// 曾经的缺陷：<c>ClearDnsCache</c> 先把计数归零再 <c>Clear()</c>，并发的 <c>InvalidateDns</c>
+    /// 只要在两步之间成功移除一条旧条目就会递减，让计数变负（偏小 → 要累积到超过上限才触发淘汰）；
+    /// 同理 <c>CacheDnsResult</c> 在 <c>TryAdd</c> 失败后走索引器覆盖时，若该键被并发移除，
+    /// 索引器会重新插入一条而不计数。现在这些写入都在 <c>dnsCacheLock</c> 内，计数与条目数严格一致。
+    /// </remarks>
+    [Test]
+    public void ConcurrentClearInvalidateAndWriteKeepTheCounterExact()
+    {
+        for (var round = 0; round < 32; round++)
+        {
+            var service = new DnsAnalysisServiceImpl();
+            var cache = GetCache(service);
+
+            // 同一主机的大量条目：一次 InvalidateDns 会连续递减很多次，
+            // 最容易撞上 ClearDnsCache 归零计数的窗口
+            for (var i = 0; i < 256; i++)
+                Cache(service, "hot.example.com", serverKey: $"10.0.0.{i}");
+
+            using var start = new ManualResetEventSlim(false);
+            var tasks = new[]
+            {
+                Task.Run(() => { start.Wait(); service.InvalidateDns("hot.example.com"); }),
+                Task.Run(() => { start.Wait(); service.InvalidateDns("hot.example.com"); }),
+                Task.Run(() => { start.Wait(); service.ClearDnsCache(); }),
+                // 覆盖已存在的键：TryAdd 失败后走索引器
+                Task.Run(() =>
+                {
+                    start.Wait();
+                    for (var i = 0; i < 32; i++)
+                        Cache(service, "hot.example.com", serverKey: "10.0.0.0");
+                }),
+                Task.Run(() =>
+                {
+                    start.Wait();
+                    for (var i = 0; i < 32; i++)
+                        Cache(service, $"w{i}.example.com");
+                }),
+            };
+            start.Set();
+            Task.WaitAll(tasks);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(GetCount(service), Is.EqualTo(cache.Count), $"第 {round} 轮：计数必须与条目数一致");
+                Assert.That(GetCount(service), Is.GreaterThanOrEqualTo(0), $"第 {round} 轮：计数不能为负");
+                Assert.That(cache.Count, Is.LessThanOrEqualTo(MaxDnsCacheEntries), $"第 {round} 轮：不得超过上限");
+            });
+        }
+    }
+
+    /// <summary>
+    /// 并发插入不能突破上限：上限判断、淘汰与写入在同一个临界区里
+    /// </summary>
+    [Test]
+    public void ConcurrentWritersNeverExceedTheCap()
+    {
+        var service = new DnsAnalysisServiceImpl();
+        var cache = GetCache(service);
+
+        for (var i = 0; i < MaxDnsCacheEntries; i++)
+            Cache(service, $"seed{i}.example.com");
+
+        var tasks = new Task[8];
+        for (var t = 0; t < tasks.Length; t++)
+        {
+            var offset = t * 1000;
+            tasks[t] = Task.Run(() =>
+            {
+                for (var i = 0; i < 500; i++)
+                    Cache(service, $"w{offset + i}.example.com");
+            });
+        }
+        Task.WaitAll(tasks);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(cache.Count, Is.LessThanOrEqualTo(MaxDnsCacheEntries), "并发插入不得超过上限");
+            Assert.That(GetCount(service), Is.EqualTo(cache.Count), "计数必须与条目数一致");
         });
     }
 }
