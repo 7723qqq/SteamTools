@@ -490,17 +490,35 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         {
             var jsonObj = JObject.Parse(File.ReadAllText(customConfigPath));
             var urlSection = jsonObj.SelectToken("Kestrel.Endpoints.Http.Url")?.Value<string>();
-            try
+            // 配置被改动导致节点缺失或 URL 无法解析时不能静默跳过：
+            // IPC 地址与 ASF 实际监听端口不一致会让端口等待空转到超时，并且没有任何提示
+            if (string.IsNullOrEmpty(urlSection))
             {
-                var url = new Uri(urlSection!);
-                if (url.AbsoluteUri != ipcUrl.AbsoluteUri)
-                {
-                    jsonObj["Kestrel"]!["Endpoints"]!["Http"]!["Url"] = ipcUrl.OriginalString;
-                    File.WriteAllText(customConfigPath, jsonObj.ToString());
-                }
+                Log.Warn(TAG, $"IPC.config 缺少 Kestrel.Endpoints.Http.Url，未改写 IPC 地址: {customConfigPath}");
             }
-            catch
+            else
             {
+                try
+                {
+                    var url = new Uri(urlSection!);
+                    if (url.AbsoluteUri != ipcUrl.AbsoluteUri)
+                    {
+                        // 空安全访问，节点缺失时记录警告而不是抛 NullReferenceException
+                        if (jsonObj["Kestrel"]?["Endpoints"]?["Http"] is JObject httpObj)
+                        {
+                            httpObj["Url"] = ipcUrl.OriginalString;
+                            File.WriteAllText(customConfigPath, jsonObj.ToString());
+                        }
+                        else
+                        {
+                            Log.Warn(TAG, $"IPC.config 缺少 Kestrel.Endpoints.Http 节点，未改写 IPC 地址: {customConfigPath}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(TAG, ex, $"IPC.config 中的 IPC 地址无法解析，未改写: {customConfigPath}");
+                }
             }
         }
         else
