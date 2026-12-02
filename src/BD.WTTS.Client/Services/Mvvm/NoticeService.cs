@@ -76,9 +76,11 @@ public sealed partial class NoticeService : ReactiveObject, IDisposable
             UnreadNotificationsCount = 0;
             foreach (var item in Notices)
             {
-                if (item.PushTime > GeneralSettings.LastLookNoticeDateTime.Value)
+                // 每次都重新计算，否则已读通知的未读标记不会被清除
+                var unread = item.PushTime > GeneralSettings.LastLookNoticeDateTime.Value;
+                item.Unread = unread;
+                if (unread)
                 {
-                    item.Unread = true;
                     UnreadNotificationsCount++;
                 }
             }
