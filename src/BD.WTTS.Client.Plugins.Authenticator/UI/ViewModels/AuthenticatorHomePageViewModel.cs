@@ -78,6 +78,16 @@ public sealed partial class AuthenticatorHomePageViewModel
             .AddTo(this);
     }
 
+    /// <summary>
+    /// Every stored token, including the ones the search filter currently hides.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Auths"/> only contains the rows matching <see cref="SearchText"/>. Cloud synchronization
+    /// must never work from it: a hidden local row would look absent, so its cloud copy would be inserted
+    /// again as a duplicate and the hidden tokens would never be uploaded.
+    /// </remarks>
+    internal AuthenticatorItemModel[] AllAuthenticators => AuthSource.Items.ToArray();
+
     static bool SourcesEqual(AccountPlatformAuthenticator[] left, AccountPlatformAuthenticator[] right)
     {
         if (left.Length != right.Length) return false;
@@ -183,15 +193,17 @@ public sealed partial class AuthenticatorHomePageViewModel
 
             response.Content.ThrowIsNull();
             var cloudAuths = response.Content.Select(AuthenticatorHelper.ConvertToAuthenticatorDto).ToList();
+            // Snapshot every stored token; the search filter must not decide what gets synchronized.
+            var localAuths = AllAuthenticators;
 
-            if (cloudAuths.Count >= Auths.Count)
+            if (cloudAuths.Count >= localAuths.Length)
             {
                 int changes = 0;
                 int additions = 0;
                 var authsToSave = new List<IAuthenticatorDTO>();
                 foreach (var cloudAuth in cloudAuths)
                 {
-                    var localAuth = Auths.FirstOrDefault(i => i.AuthData.ServerId == cloudAuth.ServerId)?.AuthData;
+                    var localAuth = localAuths.FirstOrDefault(i => i.AuthData.ServerId == cloudAuth.ServerId)?.AuthData;
                     if (localAuth != null)
                     {
                         bool isChanged = false;
@@ -238,7 +250,7 @@ public sealed partial class AuthenticatorHomePageViewModel
             }
 
             var pushItems = (
-                from item in Auths
+                from item in localAuths
                 let cloudAuth = cloudAuths.FirstOrDefault(i => i.ServerId == item.AuthData.ServerId)
                 where cloudAuth == null
                 select new UserAuthenticatorPushItem()
@@ -276,7 +288,7 @@ public sealed partial class AuthenticatorHomePageViewModel
                 return;
             }
             response = await IMicroServiceClient.Instance.AuthenticatorClient.GetAuthenticators();
-            if (response.Content?.Length != Auths.Count)
+            if (response.Content?.Length != localAuths.Length)
             {
                 Toast.Show(ToastIcon.Error, AppResources.Error_DataNotUnified);
                 return;
@@ -284,7 +296,7 @@ public sealed partial class AuthenticatorHomePageViewModel
             var syncedAuthsToSave = new List<IAuthenticatorDTO>(response.Content.Length);
             foreach (var item in response.Content)
             {
-                var localAuth = Auths.FirstOrDefault(i => i.AuthData.Index == item.Order)?.AuthData;
+                var localAuth = localAuths.FirstOrDefault(i => i.AuthData.Index == item.Order)?.AuthData;
                 localAuth.ThrowIsNull(AppResources.Error_localAuthNotEmpty);
                 localAuth.ServerId ??= item.Id;
                 localAuth.LastUpdate = DateTimeOffset.Now;
