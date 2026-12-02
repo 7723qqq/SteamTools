@@ -185,15 +185,32 @@
                                 Width="6"
                                 Height="6"
                                 VerticalAlignment="Center"
-                                DockPanel.Dock="Left"
-                                Fill="{Binding PingValue, Converter={x:Static spp:GameAppItem.PingBrushConverter}, FallbackValue=#FF4F58}" />
+                                DockPanel.Dock="Left">
+                                <Ellipse.Fill>
+                                    <MultiBinding Converter="{x:Static spp:GameAppItem.PingBrushConverter}">
+                                        <Binding Path="PingValue" />
+                                        <Binding Path="PingValueIsInvalid" />
+                                    </MultiBinding>
+                                </Ellipse.Fill>
+                            </Ellipse>
                             <TextBlock
                                 Margin="5,0,0,0"
                                 VerticalAlignment="Center"
                                 DockPanel.Dock="Right"
-                                FontSize="12"
-                                Foreground="{Binding PingValue, Converter={x:Static spp:GameAppItem.PingBrushConverter}}"
-                                Text="{Binding PingValue}" />
+                                FontSize="12">
+                                <TextBlock.Foreground>
+                                    <MultiBinding Converter="{x:Static spp:GameAppItem.PingBrushConverter}">
+                                        <Binding Path="PingValue" />
+                                        <Binding Path="PingValueIsInvalid" />
+                                    </MultiBinding>
+                                </TextBlock.Foreground>
+                                <TextBlock.Text>
+                                    <MultiBinding Converter="{x:Static spp:GameAppItem.PingTextConverter}">
+                                        <Binding Path="PingValue" />
+                                        <Binding Path="PingValueIsInvalid" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
                         </DockPanel>
                     </WrapPanel>
                 </Border>

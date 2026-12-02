@@ -10,6 +10,7 @@ public sealed partial class GameAcceleratorPageViewModel
               .Connect()
               .ObserveOn(RxSchedulers.MainThreadScheduler)
               .SortAndBind(out _Games, new LastAccelerateTimeComparer())
-              .Subscribe();
+              .Subscribe()
+              .AddTo(this);
     }
 }
