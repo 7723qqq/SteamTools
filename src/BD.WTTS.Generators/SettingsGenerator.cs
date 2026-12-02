@@ -26,6 +26,14 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    static readonly DiagnosticDescriptor UnsupportedTypeKindDiagnostic = new(
+        id: "WTTSGEN003",
+        title: "Settings generation only supports classes and record classes",
+        messageFormat: "Type '{0}' in the declaration chain of '{1}' must be a class or record class, struct / record struct / interface are not supported",
+        category: "BD.WTTS.Generators",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     sealed record TypeModel(
         string Name,
         string Accessibility,
@@ -33,6 +41,7 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         bool IsAbstract,
         bool IsSealed,
         bool IsPartial,
+        bool IsClass,
         string Keyword,
         ImmutableArray<string> TypeParameters,
         ImmutableArray<string> TypeParameterConstraints);
@@ -48,10 +57,10 @@ public sealed class SettingsGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // record 也是类，必须一并匹配，否则带特性的 record 目标会被静默跳过
+        // 覆盖全部类型声明，struct / record struct / interface 目标同样给出诊断而不是静默跳过
         var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
             AttributeGenerator.AttributeMetadataName,
-            predicate: static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
+            predicate: static (node, _) => node is TypeDeclarationSyntax,
             transform: static (ctx, _) => CreateModel(ctx))
             .Where(static m => m is not null);
 
@@ -60,15 +69,36 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             if (model is null)
                 return;
 
+            // struct / record struct / interface 无法生成合法声明（sealed 等修饰符无效），给出诊断
+            if (!model.Type.IsClass)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    UnsupportedTypeKindDiagnostic,
+                    model.Location,
+                    model.Type.Name,
+                    model.Type.Name));
+                return;
+            }
+
             if (!model.IsPartial)
             {
                 spc.ReportDiagnostic(Diagnostic.Create(NonPartialTypeDiagnostic, model.Location, model.Type.Name));
                 return;
             }
 
-            // 外层类型不是 partial 时生成结果会触发 CS0260，改为给出诊断
             foreach (var containingType in model.ContainingTypes)
             {
+                // 外层类型不是类时同样无法生成合法声明
+                if (!containingType.IsClass)
+                {
+                    spc.ReportDiagnostic(Diagnostic.Create(
+                        UnsupportedTypeKindDiagnostic,
+                        model.Location,
+                        containingType.Name,
+                        model.Type.Name));
+                    return;
+                }
+                // 外层类型不是 partial 时生成结果会触发 CS0260，改为给出诊断
                 if (containingType.IsPartial)
                     continue;
                 spc.ReportDiagnostic(Diagnostic.Create(
@@ -170,6 +200,7 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             symbol.IsAbstract,
             symbol.IsSealed,
             IsPartialDeclaration(symbol),
+            symbol.TypeKind == TypeKind.Class,
             GetKeyword(symbol),
             typeParameters.ToImmutable(),
             constraints.ToImmutable());
@@ -191,12 +222,10 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         return false;
     }
 
-    static string GetKeyword(INamedTypeSymbol symbol)
-    {
-        if (symbol.IsRecord)
-            return symbol.TypeKind == TypeKind.Struct ? "record struct" : "record";
-        return symbol.TypeKind == TypeKind.Struct ? "struct" : "class";
-    }
+    /// <summary>
+    /// 声明关键字，非类类型（struct / record struct / interface）在此之前已被诊断拦截
+    /// </summary>
+    static string GetKeyword(INamedTypeSymbol symbol) => symbol.IsRecord ? "record" : "class";
 
     static string GetAccessibility(INamedTypeSymbol symbol) => symbol.DeclaredAccessibility switch
     {
