@@ -391,7 +391,8 @@ internal partial class NetworkTestService : INetworkTestService
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         Stopwatch watch = Stopwatch.StartNew();
-        if (dnsServerIp == "System Default")
+        // 与上方判断保持一致（忽略大小写），否则 "system default" 会被当作 IP 解析并抛出 FormatException
+        if (string.Equals(dnsServerIp, "System Default", StringComparison.OrdinalIgnoreCase))
         {
             var addresses = await Dns.GetHostAddressesAsync(testDomain, timeout.Token).WaitAsync(timeout.Token);
             return (watch.ElapsedMilliseconds, addresses);

@@ -281,86 +281,99 @@ public sealed partial class GameAcceleratorService
     /// <summary>
     /// 设置加速游戏状态
     /// </summary>
-    async void SetGameStatus(XunYouGameViewModel game, int areaId = 0, int serverId = 0)
+    /// <remarks>
+    /// 方法体内没有 await，不能声明为 async void：未捕获的异常会以未处理异常终止进程。
+    /// 同时在方法开头取一次 <see cref="CurrentAcceleratorGame"/> 的局部变量，避免判空后被状态回调置空。
+    /// </remarks>
+    void SetGameStatus(XunYouGameViewModel game, int areaId = 0, int serverId = 0)
     {
         if (!XunYouSDK.IsSupported)
         {
             return;
         }
 
-        if (CurrentAcceleratorGame != null && CurrentAcceleratorGame.Id == game.Id)
+        try
         {
-            CurrentAcceleratorGame.IsAccelerating = false;
-            CurrentAcceleratorGame.IsAccelerated = true;
-            CurrentAcceleratorGame.LastAccelerateTime = DateTimeOffset.Now;
+            var current = CurrentAcceleratorGame;
+            if (current != null && current.Id == game.Id)
+            {
+                current.IsAccelerating = false;
+                current.IsAccelerated = true;
+                current.LastAccelerateTime = DateTimeOffset.Now;
 
-            if (CurrentAcceleratorGame.PicInfo == null)
-            {
-                CurrentAcceleratorGame.PicInfo = XunYouSDK.GetPicInfo(CurrentAcceleratorGame.Id);
+                if (current.PicInfo == null)
+                {
+                    current.PicInfo = XunYouSDK.GetPicInfo(current.Id);
+                }
+                if (current.SelectedArea?.Id != areaId)
+                {
+                    var gameInfo = XunYouSDK.GetGameInfo(game.Id);
+                    current.SelectedArea = gameInfo?.Areas?.FirstOrDefault(s => s.Id == areaId);
+                }
+                if (current.SelectedServer?.Id != serverId)
+                {
+                    current.SelectedServer = current.SelectedArea?.Servers?.FirstOrDefault(s => s.Id == serverId);
+                }
             }
-            if (CurrentAcceleratorGame.SelectedArea?.Id != areaId)
+            else
             {
+                var cApp = new XunYouGameViewModel(game)
+                {
+                    IsAccelerated = true,
+                    LastAccelerateTime = DateTimeOffset.Now,
+                    IsAccelerating = false,
+                };
+
                 var gameInfo = XunYouSDK.GetGameInfo(game.Id);
-                CurrentAcceleratorGame.SelectedArea = gameInfo?.Areas?.FirstOrDefault(s => s.Id == areaId);
+                cApp.SelectedArea = gameInfo?.Areas?.FirstOrDefault(s => s.Id == areaId);
+                cApp.SelectedServer = cApp.SelectedArea?.Servers?.FirstOrDefault(s => s.Id == serverId);
+                cApp.PicInfo = XunYouSDK.GetPicInfo(game.Id);
+
+                CurrentAcceleratorGame = cApp;
+                current = cApp;
             }
-            if (CurrentAcceleratorGame.SelectedServer?.Id != serverId)
+
+            if (GameAcceleratorSettings.MyGames.ContainsKey(current.Id))
             {
-                CurrentAcceleratorGame.SelectedServer = CurrentAcceleratorGame.SelectedArea?.Servers?.FirstOrDefault(s => s.Id == serverId);
+                GameAcceleratorSettings.MyGames.Remove(current.Id);
             }
-        }
-        else
-        {
-            var cApp = new XunYouGameViewModel(game)
+            GameAcceleratorSettings.MyGames.TryAdd(current.Id, current);
+            Games.AddOrUpdate(current);
+
+            //加速后
+            TracepointHelper.TrackEvent("AcceleratorGameSuccess");
+            Toast.Show(ToastIcon.Success, Strings.L10nAccel_098);
+            if (ProxySettings.AutoShowWattAcceleratorWindow.Value)
             {
-                IsAccelerated = true,
-                LastAccelerateTime = DateTimeOffset.Now,
-                IsAccelerating = false,
-            };
-
-            var gameInfo = XunYouSDK.GetGameInfo(game.Id);
-            cApp.SelectedArea = gameInfo?.Areas?.FirstOrDefault(s => s.Id == areaId);
-            cApp.SelectedServer = cApp.SelectedArea?.Servers?.FirstOrDefault(s => s.Id == serverId);
-            cApp.PicInfo = XunYouSDK.GetPicInfo(game.Id);
-
-            CurrentAcceleratorGame = cApp;
-        }
-
-        if (GameAcceleratorSettings.MyGames.ContainsKey(CurrentAcceleratorGame.Id))
-        {
-            GameAcceleratorSettings.MyGames.Remove(CurrentAcceleratorGame.Id);
-        }
-        GameAcceleratorSettings.MyGames.TryAdd(CurrentAcceleratorGame.Id, CurrentAcceleratorGame);
-        Games.AddOrUpdate(CurrentAcceleratorGame);
-
-        //加速后
-        TracepointHelper.TrackEvent("AcceleratorGameSuccess");
-        Toast.Show(ToastIcon.Success, Strings.L10nAccel_098);
-        if (ProxySettings.AutoShowWattAcceleratorWindow.Value)
-        {
-            _ = ShowXunYouWindow(true);
-        }
-        int testSpeedCallback(SpeedCallbackWrapper w)
-        {
-            if (CurrentAcceleratorGame != null)
-            {
-                CurrentAcceleratorGame.SetPingValue(w.Struct.PingSpeed);
-                CurrentAcceleratorGame.PingSpeedLoss = w.Struct.PingSpeedLoss;
+                _ = ShowXunYouWindow(true);
             }
+            int testSpeedCallback(SpeedCallbackWrapper w)
+            {
+                if (current != null)
+                {
+                    current.SetPingValue(w.Struct.PingSpeed);
+                    current.PingSpeedLoss = w.Struct.PingSpeedLoss;
+                }
 #if DEBUG
-            Console.WriteLine($"测速通知状态：{w.State},SpeedCallbackInfo: ErrorDesc/{w.ErrorDesc}, ErrorCode/{w.Struct.ErrorCode}, PingSpeed/{w.Struct.PingSpeed}, PingLocal/{w.Struct.PingLocal}, PingSpeedLoss/{w.Struct.PingSpeedLoss}, PingLocalLoss/{w.Struct.PingLocalLoss}");
+                Console.WriteLine($"测速通知状态：{w.State},SpeedCallbackInfo: ErrorDesc/{w.ErrorDesc}, ErrorCode/{w.Struct.ErrorCode}, PingSpeed/{w.Struct.PingSpeed}, PingLocal/{w.Struct.PingLocal}, PingSpeedLoss/{w.Struct.PingSpeedLoss}, PingLocalLoss/{w.Struct.PingLocalLoss}");
 #endif
-            return 0;
-        }
-        var speedCode = XunYouSDK.TestSpeed(CurrentAcceleratorGame.Id,
-            CurrentAcceleratorGame.SelectedArea?.Id ?? 0,
-            CurrentAcceleratorGame.SelectedServer?.Id ?? 0,
-            testSpeedCallback);
+                return 0;
+            }
+            var speedCode = XunYouSDK.TestSpeed(current.Id,
+                current.SelectedArea?.Id ?? 0,
+                current.SelectedServer?.Id ?? 0,
+                testSpeedCallback);
 #if DEBUG
-        if (speedCode == XunYouTestSpeedCode.成功)
-        {
-            Toast.Show(ToastIcon.Info, Strings.L10nAccel_099);
-        }
+            if (speedCode == XunYouTestSpeedCode.成功)
+            {
+                Toast.Show(ToastIcon.Info, Strings.L10nAccel_099);
+            }
 #endif
+        }
+        catch (Exception ex)
+        {
+            Log.Error(nameof(GameAcceleratorService), ex, "SetGameStatus fail.");
+        }
     }
 
     public async Task GameAccelerator(XunYouGameViewModel app)
@@ -499,6 +512,11 @@ public sealed partial class GameAcceleratorService
                     app.IsAccelerating = false;
                 }
             }
+            else
+            {
+                // 调用后端失败时必须复位，否则界面一直处于加速中且无法再次触发
+                app.IsAccelerating = false;
+            }
         }
         else
         {
@@ -515,6 +533,11 @@ public sealed partial class GameAcceleratorService
                     app.IsAccelerating = false;
                     Toast.Show(ToastIcon.Error, Strings.L10nAccel_106);
                 }
+            }
+            else
+            {
+                // 调用后端失败时必须复位，否则界面一直处于加速中且无法再次触发
+                app.IsAccelerating = false;
             }
         }
     }
@@ -602,38 +625,46 @@ public sealed partial class GameAcceleratorService
     {
         Task2.InBackground(async () =>
         {
-            var games = XunYouSDK.GetAllGames();
-            if (games != null)
+            try
             {
-                AllGames = new ReadOnlyCollection<XunYouGame>(games);
-            }
-
-            //判断是否已经在加速
-            var accState = await Ioc.Get<IAcceleratorService>().XY_GetAccelStateEx();
-            if (accState.HandleUI() && accState.Content != null)
-            {
-                if (accState.Content.GameId > 0 && accState.Content.AccelState is
-                    XunYouAccelStateEx.启动加速中 or
-                    XunYouAccelStateEx.已加速)
+                var games = XunYouSDK.GetAllGames();
+                if (games != null)
                 {
-                    //var game = Games.Lookup(accState.Content.GameId);
-                    //if (game.HasValue)
-                    //{
-                    //    game.Value.IsAccelerated = true;
-                    //    game.Value.LastAccelerateTime = DateTime.Now;
-                    //    var gameinfo = XunYouSDK.GetGameInfo(game.Value.Id);
-                    //    game.Value.SelectedArea = gameinfo?.Areas?.FirstOrDefault(s => s.Id == accState.Content.AreaId);
-                    //}
+                    AllGames = new ReadOnlyCollection<XunYouGame>(games);
+                }
 
-                    var game = games?.FirstOrDefault(s => s.Id == accState.Content.GameId);
-                    if (game != null)
+                //判断是否已经在加速
+                var accState = await Ioc.Get<IAcceleratorService>().XY_GetAccelStateEx();
+                if (accState.HandleUI() && accState.Content != null)
+                {
+                    if (accState.Content.GameId > 0 && accState.Content.AccelState is
+                        XunYouAccelStateEx.启动加速中 or
+                        XunYouAccelStateEx.已加速)
                     {
-                        MainThread2.BeginInvokeOnMainThread(() =>
+                        //var game = Games.Lookup(accState.Content.GameId);
+                        //if (game.HasValue)
+                        //{
+                        //    game.Value.IsAccelerated = true;
+                        //    game.Value.LastAccelerateTime = DateTime.Now;
+                        //    var gameinfo = XunYouSDK.GetGameInfo(game.Value.Id);
+                        //    game.Value.SelectedArea = gameinfo?.Areas?.FirstOrDefault(s => s.Id == accState.Content.AreaId);
+                        //}
+
+                        var game = games?.FirstOrDefault(s => s.Id == accState.Content.GameId);
+                        if (game != null)
                         {
-                            SetGameStatus(game, accState.Content.AreaId, accState.Content.ServerId);
-                        });
+                            MainThread2.BeginInvokeOnMainThread(() =>
+                            {
+                                SetGameStatus(game, accState.Content.AreaId, accState.Content.ServerId);
+                            });
+                        }
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                // 后台任务无人观察异常，必须自行记录
+                Log.Error(nameof(GameAcceleratorService), ex, "RefreshAllGames fail.");
             }
         });
     }
@@ -718,83 +749,99 @@ public sealed partial class GameAcceleratorService
 
     public static async void UninstallAccelerator()
     {
-        var xunYouIsInstall = await Ioc.Get<IAcceleratorService>().XY_IsInstall();
-        if (xunYouIsInstall.HandleUI(out var isInstall))
+        try
         {
-            if (!isInstall)
+            var xunYouIsInstall = await Ioc.Get<IAcceleratorService>().XY_IsInstall();
+            if (xunYouIsInstall.HandleUI(out var isInstall))
             {
-                Toast.Show(ToastIcon.Info, Strings.L10nAccel_116);
-                return;
-            }
-            var uninstall = await Ioc.Get<IAcceleratorService>().XY_Uninstall();
-            if (uninstall.HandleUI(out var code))
-            {
-                if (code == 0)
+                if (!isInstall)
                 {
-                    Toast.Show(ToastIcon.Success, Strings.L10nAccel_117);
+                    Toast.Show(ToastIcon.Info, Strings.L10nAccel_116);
+                    return;
                 }
-                else
+                var uninstall = await Ioc.Get<IAcceleratorService>().XY_Uninstall();
+                if (uninstall.HandleUI(out var code))
                 {
-                    Toast.Show(ToastIcon.Error, Strings.L10nAccel_118);
+                    if (code == 0)
+                    {
+                        Toast.Show(ToastIcon.Success, Strings.L10nAccel_117);
+                    }
+                    else
+                    {
+                        Toast.Show(ToastIcon.Error, Strings.L10nAccel_118);
+                    }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(GameAcceleratorService), ex, "UninstallAccelerator fail.");
         }
     }
 
     public async void AcceleratorChangeArea(XunYouGameViewModel app)
     {
-        var gameInfo = XunYouSDK.GetGameInfo(app.Id);
-        if (gameInfo == null)
+        try
         {
-            Toast.Show(ToastIcon.Warning, Strings.L10nAccel_101);
-            return;
-        }
-
-        var vm = new GameInfoPageViewModel(new XunYouGameViewModel { Name = app.Name, GameInfo = gameInfo, SelectedArea = app.SelectedArea, SelectedServer = app.SelectedServer });
-        var result = await IWindowManager.Instance.ShowTaskDialogAsync(vm, string.Format(Strings.L10nAccel_102, app.Name), pageContent: new GameInfoPage(), isOkButton: false, disableScroll: true);
-        if (!result || vm.XunYouGame.SelectedArea == null)
-        {
-            return;
-        }
-
-        if (app.SelectedArea?.Id == vm.XunYouGame.SelectedArea?.Id && app.SelectedServer?.Id == vm.XunYouGame.SelectedServer?.Id)
-        {
-            // 切换区服选择不变时不重新加速
-            return;
-        }
-
-        app.GameInfo = gameInfo;
-        app.SelectedArea = vm.XunYouGame.SelectedArea;
-        app.SelectedServer = vm.XunYouGame.SelectedServer;
-
-        if (app.IsAccelerated)
-        {
-            //重新加速
-            var start = await Ioc.Get<IAcceleratorService>().XY_StartAccel(app.Id, app.SelectedArea?.Id ?? 0, app.SelectedServer?.Id ?? 0, app.SelectedArea?.Name);
-            if (start.HandleUI(out var startCode))
+            var gameInfo = XunYouSDK.GetGameInfo(app.Id);
+            if (gameInfo == null)
             {
-                if (startCode == 101)
+                Toast.Show(ToastIcon.Warning, Strings.L10nAccel_101);
+                return;
+            }
+
+            var vm = new GameInfoPageViewModel(new XunYouGameViewModel { Name = app.Name, GameInfo = gameInfo, SelectedArea = app.SelectedArea, SelectedServer = app.SelectedServer });
+            var result = await IWindowManager.Instance.ShowTaskDialogAsync(vm, string.Format(Strings.L10nAccel_102, app.Name), pageContent: new GameInfoPage(), isOkButton: false, disableScroll: true);
+            if (!result || vm.XunYouGame.SelectedArea == null)
+            {
+                return;
+            }
+
+            if (app.SelectedArea?.Id == vm.XunYouGame.SelectedArea?.Id && app.SelectedServer?.Id == vm.XunYouGame.SelectedServer?.Id)
+            {
+                // 切换区服选择不变时不重新加速
+                return;
+            }
+
+            app.GameInfo = gameInfo;
+            app.SelectedArea = vm.XunYouGame.SelectedArea;
+            app.SelectedServer = vm.XunYouGame.SelectedServer;
+
+            if (app.IsAccelerated)
+            {
+                //重新加速
+                var start = await Ioc.Get<IAcceleratorService>().XY_StartAccel(app.Id, app.SelectedArea?.Id ?? 0, app.SelectedServer?.Id ?? 0, app.SelectedArea?.Name);
+                if (start.HandleUI(out var startCode))
                 {
-                    app.IsAccelerating = true;
-                    app.IsAccelerated = false;
-                    app.AcceleratingProgress = 0;
-                    CurrentAcceleratorGame = app;
-                    Toast.Show(ToastIcon.Info, Strings.L10nAccel_103);
+                    if (startCode == 101)
+                    {
+                        app.IsAccelerating = true;
+                        app.IsAccelerated = false;
+                        app.AcceleratingProgress = 0;
+                        CurrentAcceleratorGame = app;
+                        Toast.Show(ToastIcon.Info, Strings.L10nAccel_103);
+                    }
+                    else
+                    {
+                        Toast.Show(ToastIcon.Error, Strings.L10nAccel_104);
+                        app.IsAccelerating = false;
+                    }
                 }
                 else
                 {
-                    Toast.Show(ToastIcon.Error, Strings.L10nAccel_104);
                     app.IsAccelerating = false;
                 }
             }
             else
             {
-                app.IsAccelerating = false;
+                await GameAccelerator(app);
             }
         }
-        else
+        catch (Exception ex)
         {
-            await GameAccelerator(app);
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(GameAcceleratorService), ex, "AcceleratorChangeArea fail.");
         }
     }
 
