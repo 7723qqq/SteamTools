@@ -48,45 +48,44 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
 
     public async void DeletePlugin(IPlugin plugin)
     {
-        var r = await MessageBox.ShowAsync(Strings.Plugin_DeleteComfirm.Format(plugin.Name), button: MessageBox.Button.OKCancel);
-        if (r.IsOK())
+        // 由 ReactiveCommand 调用的 async void，异常会直接终止进程
+        try
         {
-            void ShowSuccess() => Toast.Show(ToastIcon.Success, Strings.Plugin_DeleteSuccess.Format(plugin.Name));
-            var plugins = Plugins;
-            if (plugins == null)
+            var r = await MessageBox.ShowAsync(Strings.Plugin_DeleteComfirm.Format(plugin.Name), button: MessageBox.Button.OKCancel);
+            if (r.IsOK())
             {
-                ShowSuccess();
-                return;
-            }
-            var pluginResult = plugins.FirstOrDefault(x => x.IsDisable && x.Data.Id == plugin.Id);
-            if (pluginResult != null)
-            {
-                var path = Path.GetDirectoryName(plugin.AssemblyLocation)!;
-                if (Directory.Exists(path))
+                void ShowSuccess() => Toast.Show(ToastIcon.Success, Strings.Plugin_DeleteSuccess.Format(plugin.Name));
+                var plugins = Plugins;
+                if (plugins == null)
                 {
-                    var msg = string.Empty;
-                    try
+                    ShowSuccess();
+                    return;
+                }
+                var pluginResult = plugins.FirstOrDefault(x => x.IsDisable && x.Data.Id == plugin.Id);
+                if (pluginResult != null)
+                {
+                    var path = Path.GetDirectoryName(plugin.AssemblyLocation)!;
+                    if (Directory.Exists(path))
                     {
                         Directory.Delete(path, true);
                         plugins.Remove(pluginResult);
                         ShowSuccess();
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        Toast.LogAndShowT(ex);
+                        Toast.Show(ToastIcon.Error, Strings.Plugin_FileError);
                     }
                 }
                 else
                 {
-                    Toast.Show(ToastIcon.Error, Strings.Plugin_FileError);
+                    Toast.Show(ToastIcon.Warning, Strings.Plugin_NeedDisable);
                 }
             }
-            else
-            {
-                Toast.Show(ToastIcon.Warning, Strings.Plugin_NeedDisable);
-            }
         }
-
+        catch (Exception ex)
+        {
+            Toast.LogAndShowT(ex);
+        }
     }
 
     void PluginOpenFolder(string path)

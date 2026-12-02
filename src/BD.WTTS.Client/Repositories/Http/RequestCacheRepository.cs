@@ -155,7 +155,9 @@ internal sealed class RequestCacheRepository : CacheRepository<RequestCache, str
             }
         }
 
-    reZero: return Array.Empty<byte>();
+    // 未命中必须返回 null：Fusillade 的 OfflineHttpMessageHandler 把非 null 一律当成命中，
+    // 返回空数组会变成 200 OK + 空 body，而不是 503 ServiceUnavailable
+    reZero: return null;
     }
 
     public async Task<int> DeleteAllAsync()

@@ -136,6 +136,7 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
         }
 
         var domain = question.Name;
+        // IsMatch 内部按域名边界匹配（DomainPatternHelper），store.steampowered.com.evil.com 不会被拦截
         if (!reverseProxyConfig.IsMatch(question.Name.ToString()))
         {
             return;
