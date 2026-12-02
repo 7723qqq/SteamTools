@@ -12,7 +12,8 @@ partial class WindowsPlatformServiceImpl
     {
         // https://docs.microsoft.com/zh-cn/typography/font-list
         var culture = ResourceService.Culture;
-        InstalledFontCollection ifc = new();
+        // InstalledFontCollection 持有 GDI+ 字体集合句柄，名称读取完成(ToList)后即可释放
+        using var ifc = new InstalledFontCollection();
         var list = ifc.Families
             .Where(x => x.IsStyleAvailable(FontStyle.Regular))
             .Select(x => new KeyValuePair<string, string>(x.GetName(culture.LCID), x.GetName(1033)))

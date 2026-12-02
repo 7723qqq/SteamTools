@@ -20,7 +20,7 @@ partial interface IPlatformService
     /// <exception cref="PlatformNotSupportedException"></exception>
     async ValueTask<string?> GetSystemUserPasswordAsync(sbyte retry = GetSystemUserPasswordRetry)
     {
-        if (SystemUserPassword != null)
+        if (SystemUserPassword == null)
             SystemUserPassword = await GetSystemUserPasswordIgnoreCacheAsync(retry) ?? "";
         return SystemUserPassword;
     }
