@@ -216,7 +216,9 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
         }
         else
         {
+            // 没有可写的用户列表时不能启动 Steam 并报告切换成功，否则界面提示成功而 Steam 仍以原账号启动
             Toast.Show(ToastIcon.Error, Strings.Error_SteamGetUserInfo);
+            return false;
         }
 
         RunPlatformProcess(platform, false);
@@ -267,8 +269,16 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
         SteamConnectService.Current.RefreshSteamUsers(requireReadSuccess: true);
         Task2.InBackground(async () =>
         {
-            await SteamConnectService.Current.RefreshSteamUsersInfo();
-            refreshUsers?.Invoke();
+            // Task2.InBackground 是 async void，读取用户信息失败时异常会直接终止进程
+            try
+            {
+                await SteamConnectService.Current.RefreshSteamUsersInfo();
+                refreshUsers?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                ex.LogAndShowT(nameof(SteamPlatformSwitcher));
+            }
         });
 
         var users = SteamConnectService.Current.SteamUsers.Items;

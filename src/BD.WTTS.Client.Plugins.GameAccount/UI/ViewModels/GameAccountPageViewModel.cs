@@ -142,34 +142,50 @@ public sealed partial class GameAccountPageViewModel
     {
         if (!CheckPlatformStatus(SelectedPlatform)) return;
         var platform = SelectedPlatform!;
-        var textModel = new TextBoxWindowViewModel();
-        var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_AddAccount_.Format(platform.FullName), subHeader: AppResources.Title_PleaseInputCurrentAccountName_.Format(platform.FullName), isCancelButton: true);
-        if (result)
+        try
         {
-            if (string.IsNullOrEmpty(textModel.Value))
+            var textModel = new TextBoxWindowViewModel();
+            var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_AddAccount_.Format(platform.FullName), subHeader: AppResources.Title_PleaseInputCurrentAccountName_.Format(platform.FullName), isCancelButton: true);
+            if (result)
             {
-                Toast.Show(ToastIcon.Warning, AppResources.Warning_PleaseInputAccountName);
-                return;
+                if (string.IsNullOrEmpty(textModel.Value))
+                {
+                    Toast.Show(ToastIcon.Warning, AppResources.Warning_PleaseInputAccountName);
+                    return;
+                }
+                var userAddResult = await platform.CurrnetUserAdd(textModel.Value);
+                if (userAddResult)
+                {
+                    Toast.Show(ToastIcon.Success, AppResources.Success_SavedSuccessfully_.Format(textModel.Value));
+                    platform.LoadUsers();
+                }
             }
-            var userAddResult = await platform.CurrnetUserAdd(textModel.Value);
-            if (userAddResult)
-            {
-                Toast.Show(ToastIcon.Success, AppResources.Success_SavedSuccessfully_.Format(textModel.Value));
-                platform.LoadUsers();
-            }
+        }
+        catch (Exception ex)
+        {
+            // 保存账号会读写注册表与登录缓存文件，异常不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(GameAccountPageViewModel));
         }
     }
 
     async void LoginNewUser()
     {
         if (!CheckPlatformStatus(SelectedPlatform)) return;
-        var textModel = new MessageBoxWindowViewModel
+        try
         {
-            Content = AppResources.ModelContent_LoginNewUser,
-        };
-        var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_LoginAccount_.Format(SelectedPlatform!.FullName), isCancelButton: true);
-        if (result && SelectedPlatform != null)
-            await SelectedPlatform.CurrnetUserAdd(null);
+            var textModel = new MessageBoxWindowViewModel
+            {
+                Content = AppResources.ModelContent_LoginNewUser,
+            };
+            var result = await IWindowManager.Instance.ShowTaskDialogAsync(textModel, AppResources.Title_LoginAccount_.Format(SelectedPlatform!.FullName), isCancelButton: true);
+            if (result && SelectedPlatform != null)
+                await SelectedPlatform.CurrnetUserAdd(null);
+        }
+        catch (Exception ex)
+        {
+            // 切换账号会结束进程并改写登录文件，异常不能让 async void 冒泡终止进程
+            ex.LogAndShowT(nameof(GameAccountPageViewModel));
+        }
     }
 
     static bool CheckPlatformStatus(PlatformAccount? platform)

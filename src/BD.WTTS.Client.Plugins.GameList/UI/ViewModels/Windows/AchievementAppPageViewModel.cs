@@ -332,7 +332,8 @@ public sealed class AchievementAppPageViewModel : WindowViewModel
     int StageStatistics()
     {
         var count = 0;
-        foreach (var stat in Statistics)
+        // 必须遍历完整列表：搜索/筛选后被隐藏的已修改统计项同样要写入，否则用户的修改会被静默丢弃
+        foreach (var stat in allStatistics)
         {
             if (!stat.IsModified) continue;
             var stored = stat switch
@@ -360,13 +361,14 @@ public sealed class AchievementAppPageViewModel : WindowViewModel
         var refresh = false;
         try
         {
-            var changes = Achievements.Where(static item => item.CanEdit && item.IsAchieved != item.IsChecked)
+            // 必须遍历完整列表：搜索/筛选后被隐藏的已修改成就同样要保存，否则用户的修改会被静默丢弃
+            var changes = allAchievements.Where(static item => item.CanEdit && item.IsAchieved != item.IsChecked)
                 .Select(static item => (Info: item, item.IsChecked)).ToList();
             var lockCount = changes.Count(static change => !change.IsChecked);
             if (lockCount > 0 && !(await MessageBox.ShowAsync(Strings.Achievement_LockWarning.Format(lockCount),
                 DisplayName, MessageBox.Button.OKCancel, MessageBox.Image.Warning)).IsOK())
                 return;
-            if (Disposed || (changes.Count == 0 && !Statistics.Any(static stat => stat.IsModified))) return;
+            if (Disposed || (changes.Count == 0 && !allStatistics.Any(static stat => stat.IsModified))) return;
 
             refresh = true;
             if (!StageAchievements(changes)) return;

@@ -32,7 +32,9 @@ public sealed partial class EditAppsPageViewModel : ViewModelBase
           .ObserveOn(RxSchedulers.MainThreadScheduler)
           .Sort(SortExpressionComparer<SteamApp>.Ascending(x => x.AppId))
           .Bind(out _SteamEditedApps)
-          .Subscribe(_ => this.RaisePropertyChanged(nameof(IsSteamEditedAppsEmpty)));
+          .Subscribe(_ => this.RaisePropertyChanged(nameof(IsSteamEditedAppsEmpty)))
+          // SteamApps 缓存是进程级单例，订阅不随视图模型释放会让每次打开对话框都泄漏一个视图模型
+          .AddTo(this);
 
         EditAppInfoClickCommand = ReactiveCommand.Create<SteamApp>(GameListPageViewModel.EditAppInfoClick);
         ApplyToSteamCommand = ReactiveCommand.CreateFromTask(SaveSteamEditedApps);
@@ -105,8 +107,9 @@ public sealed partial class EditAppsPageViewModel : ViewModelBase
 
             Toast.Show(ToastIcon.Success, string.Format(Strings.L10nGames_ExportSuccess, edits.Count));
         }
-        catch
+        catch (Exception ex)
         {
+            Log.Error(nameof(EditAppsPageViewModel), ex, "Unable to export the game edit backup.");
             Toast.Show(ToastIcon.Error, Strings.L10nGames_ExportFailed);
         }
         finally
@@ -144,8 +147,9 @@ public sealed partial class EditAppsPageViewModel : ViewModelBase
             this.RaisePropertyChanged(nameof(IsSteamEditedAppsEmpty));
             Toast.Show(ToastIcon.Success, string.Format(Strings.L10nGames_ImportSuccess, applyCount));
         }
-        catch
+        catch (Exception ex)
         {
+            Log.Error(nameof(EditAppsPageViewModel), ex, "Unable to import the game edit backup.");
             Toast.Show(ToastIcon.Error, Strings.L10nGames_ImportFailed);
         }
     }

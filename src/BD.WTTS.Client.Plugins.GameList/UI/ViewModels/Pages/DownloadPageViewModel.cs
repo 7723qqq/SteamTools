@@ -84,8 +84,16 @@ public sealed class DownloadPageViewModel : ViewModelBase
         base.Activation();
         Task2.InBackground(() =>
         {
-            if (!SteamConnection.IsWatchSteamDownloading)
-                SteamConnection.InitializeDownloadGameList();
+            // Task2.InBackground 是 async void，初始化下载监听失败时异常会直接终止进程
+            try
+            {
+                if (!SteamConnection.IsWatchSteamDownloading)
+                    SteamConnection.InitializeDownloadGameList();
+            }
+            catch (Exception ex)
+            {
+                ex.LogAndShowT(nameof(DownloadPageViewModel));
+            }
         });
     }
 }

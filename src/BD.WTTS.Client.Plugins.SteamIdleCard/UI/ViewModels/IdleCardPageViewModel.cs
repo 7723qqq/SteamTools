@@ -23,8 +23,29 @@ public sealed partial class IdleCardPageViewModel
 
     public IdleCardPageViewModel()
     {
-        SteamIdleSettings.IdleRule.Subscribe(async _ => { await IdleRuleChange(); }, false);
-        SteamIdleSettings.IdleSequentital.Subscribe(async _ => { await IdleSequentitalChance(); }, false);
+        // 设置订阅的回调是 async void，重新挂卡过程中的异常会直接终止进程
+        SteamIdleSettings.IdleRule.Subscribe(async _ =>
+        {
+            try
+            {
+                await IdleRuleChange();
+            }
+            catch (Exception ex)
+            {
+                Toast.LogAndShowT(ex);
+            }
+        }, false).AddTo(this);
+        SteamIdleSettings.IdleSequentital.Subscribe(async _ =>
+        {
+            try
+            {
+                await IdleSequentitalChance();
+            }
+            catch (Exception ex)
+            {
+                Toast.LogAndShowT(ex);
+            }
+        }, false).AddTo(this);
 
         PropertyChanged += (_, e) =>
         {
