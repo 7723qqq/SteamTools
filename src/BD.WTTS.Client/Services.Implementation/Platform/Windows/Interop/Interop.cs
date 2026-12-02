@@ -18,8 +18,12 @@ static partial class Interop
             {
                 int capacity = 1024;
                 StringBuilder sb = new(capacity);
-                var handle = Kernel32_.OpenProcess(new(QueryLimitedInformation), false, process.Id);
-                Kernel32_.QueryFullProcessImageName(handle, 0, sb, ref capacity);
+                // 句柄必须释放，否则每次调用都会泄漏一个进程句柄
+                using var handle = Kernel32_.OpenProcess(new(QueryLimitedInformation), false, process.Id);
+                if (handle.IsInvalid)
+                    return null;
+                if (!Kernel32_.QueryFullProcessImageName(handle, 0, sb, ref capacity))
+                    return null;
                 string fullPath = sb.ToString(0, capacity);
                 return fullPath;
             }
@@ -33,6 +37,19 @@ static partial class Interop
     public static partial class User32
     {
         // use PInvoke.User32
+
+        public const uint SPI_GETDESKWALLPAPER = 0x0073;
+        public const uint SPI_SETDESKWALLPAPER = 0x0014;
+        public const uint SPIF_UPDATEINIFILE = 0x01;
+        public const uint SPIF_SENDWININICHANGE = 0x02;
+
+        /// <summary>
+        /// <c>SystemParametersInfo</c> 的 Unicode 版本
+        /// <para>显式指定入口点与 UTF-16 缓冲区，不依赖第三方封装的 CharSet 解析结果；调用方必须为 pvParam 提供缓冲区</para>
+        /// </summary>
+        [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool SystemParametersInfoW(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
 
         [LibraryImport("user32.dll")]
         public static partial IntPtr SetActiveWindow(IntPtr hWnd);

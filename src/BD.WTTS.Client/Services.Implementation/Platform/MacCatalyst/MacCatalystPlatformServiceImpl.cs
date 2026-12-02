@@ -22,7 +22,8 @@ sealed partial class MacCatalystPlatformServiceImpl : IPlatformService
         p.Start();
         var ret = p.StandardOutput.ReadToEnd().Replace(
             "An asterisk (*) denotes that a network service is disabled.", "");
-        p.Kill();
+        // 读取到输出结尾时进程通常已退出，此时调用 Kill 将抛出异常，应等待进程正常退出
+        p.WaitForExit();
         return ret.Split('\n');
     }
 #endif

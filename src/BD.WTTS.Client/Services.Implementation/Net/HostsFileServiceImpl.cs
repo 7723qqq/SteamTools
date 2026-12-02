@@ -623,8 +623,13 @@ internal sealed class HostsFileServiceImpl
                                 stringBuilder.AppendLine(item.Value.line_value);
                             }
                         }
-                        foreach (var item in insert_or_remove_backup_datas)
+                        foreach (var item in insert_or_remove_backup_datas) // #{line_num} {line_value}
                         {
+                            // 必须保留行号前缀，否则该行会变成备份区内未注释的生效记录，
+                            // 并且下一次解析时会被当作备份区内的无效行直接丢弃，导致原始记录丢失。
+                            stringBuilder.Append('#');
+                            stringBuilder.Append(item.Value.line_num);
+                            stringBuilder.Append(' ');
                             stringBuilder.AppendLine(item.Value.line_value);
                         }
                         stringBuilder.AppendLine(BackupMarkEnd);

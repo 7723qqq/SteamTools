@@ -12,7 +12,11 @@ partial class WindowsPlatformServiceImpl
     {
         // https://docs.microsoft.com/zh-cn/typography/font-list
         var culture = ResourceService.Culture;
-        InstalledFontCollection ifc = new();
+        // System.Drawing.Common 11.0：InstalledFontCollection 包装的是 GDI+ 的静态已安装字体集合，
+        // 其 Dispose 为空实现、构造时已 GC.SuppressFinalize；Families 返回的 FontFamily 走
+        // fromInstalledFontCollection 分支，同样不持有需要释放的原生句柄（Dispose 直接 return）。
+        // 因此这里既不存在句柄泄漏，也不需要逐个释放 FontFamily。
+        using var ifc = new InstalledFontCollection();
         var list = ifc.Families
             .Where(x => x.IsStyleAvailable(FontStyle.Regular))
             .Select(x => new KeyValuePair<string, string>(x.GetName(culture.LCID), x.GetName(1033)))

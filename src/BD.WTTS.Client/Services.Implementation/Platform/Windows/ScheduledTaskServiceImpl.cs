@@ -10,7 +10,8 @@ sealed partial class ScheduledTaskServiceImpl : IScheduledTaskService
     {
         try
         {
-            var identity = WindowsIdentity.GetCurrent();
+            // WindowsIdentity 持有令牌句柄，使用完毕必须释放
+            using var identity = WindowsIdentity.GetCurrent();
             var hasSid = identity.User?.IsAccountSid() ?? false;
             var userName = identity.Name;
             var userId = hasSid ? identity.User!.ToString() : userName;
