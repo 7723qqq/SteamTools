@@ -35,6 +35,11 @@ public partial class Settings_General : UserControl
             await Task.WhenAll(UpdateSizeAsync("App", AppSize), UpdateSizeAsync(IOPath.DirName_AppData, AppDataSize),
                 UpdateSizeAsync(IOPath.DirName_Cache, CacheSize), UpdateSizeAsync("Logs", LogSize));
         }
+        catch (Exception ex)
+        {
+            // The task is started without awaiting it, an unhandled fault would be lost silently.
+            Log.Error(nameof(Settings_General), ex, nameof(RefreshStorageAsync));
+        }
         finally
         {
             measuringStorage = false;
@@ -44,5 +49,16 @@ public partial class Settings_General : UserControl
             label.Text = await SettingsPageViewModel.GetStorageSizeAsync(tag);
     }
 
-    async void ViewLogs_Click(object? sender, RoutedEventArgs e) => await LogFilesDialog.ShowAsync(this);
+    async void ViewLogs_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await LogFilesDialog.ShowAsync(this);
+        }
+        catch (Exception ex)
+        {
+            // An exception escaping this async void handler would terminate the process.
+            Log.Error(nameof(Settings_General), ex, nameof(ViewLogs_Click));
+        }
+    }
 }
