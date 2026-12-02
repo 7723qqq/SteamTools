@@ -35,6 +35,11 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
 
     public static int? ASFProcessId { get; private set; }
 
+    /// <summary>
+    /// 启动 ASF 进程时使用的可执行文件路径，用于退出时确认进程号对应的进程仍然是 ASF
+    /// </summary>
+    public static string? ASFProcessExecuteFilePath { get; private set; }
+
     public Process? ASFProcess { get; set; }
 
     public event Action<string>? OnConsoleWirteLine;
@@ -106,7 +111,8 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         var isStartSuccess = false;
         var ipcUrl = string.Empty;
 
-        if (ASFProcess != null || string.IsNullOrEmpty(SharedInfo.ASFExecuteFilePath))
+        var executeFilePath = SharedInfo.ASFExecuteFilePath;
+        if (ASFProcess != null || string.IsNullOrEmpty(executeFilePath))
         {
             Toast.Show(ToastIcon.Error, BDStrings.ASF_SelectASFExePath);
             return (isStartSuccess, ipcUrl);
@@ -123,8 +129,9 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
 
         KillASFProcess(); // 杀死未关闭的 ASF 进程
 
-        ASFProcess = StartAsync(SharedInfo.ASFExecuteFilePath);
+        ASFProcess = StartAsync(executeFilePath);
         ASFProcessId = ASFProcess?.Id;
+        ASFProcessExecuteFilePath = executeFilePath;
 
         _outputReadCts?.Cancel();
         _outputReadCts?.Dispose();
@@ -137,7 +144,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
             _exitHandlersAttached = true;
         }
 
-        ASFProcess!.ErrorDataReceived += ExitHandler;
+        ASFProcess!.ErrorDataReceived += ErrorDataReceivedHandler;
         ASFProcess.BeginErrorReadLine();
 
         using var cancellationTokenSource = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -267,6 +274,19 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         ASFService.Current.SteamBotsSourceList.Clear();
     }
 
+    /// <summary>
+    /// 标准错误流读到结尾（<see cref="DataReceivedEventArgs.Data"/> 为 <see langword="null"/>）表示 ASF 进程已退出。
+    /// 每一行标准错误输出同样会触发该事件，不能一律当成进程退出，
+    /// 否则 ASF 只要往标准错误写一行日志就会被停止。
+    /// </summary>
+    private void ErrorDataReceivedHandler(object? sender, DataReceivedEventArgs e)
+    {
+        if (e.Data is not null)
+            return;
+
+        ExitHandler(sender, e);
+    }
+
     private async Task ReadOutPutDataAsync(CancellationToken cancellationToken)
     {
         var process = ASFProcess;
@@ -350,6 +370,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
     {
         ASF.IsReady &= false;
         ReadLineTask?.TrySetResult("");
+        _IsWaitUserInput = false;
         var cts = Interlocked.Exchange(ref _outputReadCts, null);
         if (cts != null)
         {
@@ -364,9 +385,12 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         }
         var process = ASFProcess;
         ASFProcess = null;
+        // 进程已停止，进程号不能继续保留，否则进程号被系统回收复用后会被误杀
+        ASFProcessId = null;
+        ASFProcessExecuteFilePath = null;
         if (process != null)
         {
-            process.ErrorDataReceived -= ExitHandler;
+            process.ErrorDataReceived -= ErrorDataReceivedHandler;
             try
             {
                 await Task.WhenAny(webApiService.ASF.Exit(), Task.Delay(TimeSpan.FromSeconds(3)));
@@ -440,7 +464,7 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         if (!isSuccess) return null;
 
         var r = await webApiService.ASF.Get();
-        return r.IsSuccess ? r.Content.GlobalConfig : null;
+        return r.IsSuccess ? r.Content?.GlobalConfig : null;
     }
 
     public async Task<bool> SaveGlobalConfig(GlobalConfig config)
@@ -466,17 +490,35 @@ public partial class ArchiSteamFarmServiceImpl : ReactiveObject, IArchiSteamFarm
         {
             var jsonObj = JObject.Parse(File.ReadAllText(customConfigPath));
             var urlSection = jsonObj.SelectToken("Kestrel.Endpoints.Http.Url")?.Value<string>();
-            try
+            // 配置被改动导致节点缺失或 URL 无法解析时不能静默跳过：
+            // IPC 地址与 ASF 实际监听端口不一致会让端口等待空转到超时，并且没有任何提示
+            if (string.IsNullOrEmpty(urlSection))
             {
-                var url = new Uri(urlSection!);
-                if (url.AbsoluteUri != ipcUrl.AbsoluteUri)
-                {
-                    jsonObj["Kestrel"]!["Endpoints"]!["Http"]!["Url"] = ipcUrl.OriginalString;
-                    File.WriteAllText(customConfigPath, jsonObj.ToString());
-                }
+                Log.Warn(TAG, $"IPC.config 缺少 Kestrel.Endpoints.Http.Url，未改写 IPC 地址: {customConfigPath}");
             }
-            catch
+            else
             {
+                try
+                {
+                    var url = new Uri(urlSection!);
+                    if (url.AbsoluteUri != ipcUrl.AbsoluteUri)
+                    {
+                        // 空安全访问，节点缺失时记录警告而不是抛 NullReferenceException
+                        if (jsonObj["Kestrel"]?["Endpoints"]?["Http"] is JObject httpObj)
+                        {
+                            httpObj["Url"] = ipcUrl.OriginalString;
+                            File.WriteAllText(customConfigPath, jsonObj.ToString());
+                        }
+                        else
+                        {
+                            Log.Warn(TAG, $"IPC.config 缺少 Kestrel.Endpoints.Http 节点，未改写 IPC 地址: {customConfigPath}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(TAG, ex, $"IPC.config 中的 IPC 地址无法解析，未改写: {customConfigPath}");
+                }
             }
         }
         else

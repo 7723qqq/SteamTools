@@ -57,49 +57,73 @@ public partial class BotPageViewModel : ViewModelBase
 
     public async void PauseOrResumeBotFarming_Click(Bot bot)
     {
-        IApiRsp apiRsp = null;
-        if (bot.CardsFarmer.Paused)
+        try
         {
-            apiRsp = await asfService.BotResumeAsync(bot.BotName);
+            IApiRsp apiRsp;
+            if (bot.CardsFarmer.Paused)
+            {
+                apiRsp = await asfService.BotResumeAsync(bot.BotName);
+            }
+            else
+            {
+                var request = new BotPauseRequest() { Permanent = true };
+                apiRsp = await asfService.BotPauseAsync(bot.BotName, request);
+            }
+
+            if (apiRsp.IsSuccess)
+                Toast.Show(ToastIcon.Success, apiRsp.Message);
+            else
+                Toast.Show(ToastIcon.Error, string.Format(CultureInfo.CurrentCulture, Strings.WarningFailedWithError, apiRsp.Message));
+
+            ASFService.Current.RefreshBots();
         }
-        else
+        catch (Exception ex)
         {
-            var request = new BotPauseRequest() { Permanent = true };
-            apiRsp = await asfService.BotPauseAsync(bot.BotName, request);
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
         }
-
-        if (apiRsp.IsSuccess)
-            Toast.Show(ToastIcon.Success, apiRsp.Message);
-        else
-            Toast.Show(ToastIcon.Error, string.Format(CultureInfo.CurrentCulture, Strings.WarningFailedWithError, apiRsp.Message));
-
-        ASFService.Current.RefreshBots();
     }
 
     public async void EnableOrDisableBot_Click(Bot bot)
     {
-        IApiRsp apiRsp;
-        if (bot.KeepRunning)
-            apiRsp = await asfService.BotStopAsync(bot.BotName);
-        else
-            apiRsp = await asfService.BotStartAsync(bot.BotName);
+        try
+        {
+            IApiRsp apiRsp;
+            if (bot.KeepRunning)
+                apiRsp = await asfService.BotStopAsync(bot.BotName);
+            else
+                apiRsp = await asfService.BotStartAsync(bot.BotName);
 
-        if (!apiRsp.IsSuccess)
-            Toast.Show(ToastIcon.Error, string.Format(CultureInfo.CurrentCulture, Strings.WarningFailedWithError, apiRsp.Message));
+            if (!apiRsp.IsSuccess)
+                Toast.Show(ToastIcon.Error, string.Format(CultureInfo.CurrentCulture, Strings.WarningFailedWithError, apiRsp.Message));
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
+        }
     }
 
     public async Task<(IReadOnlyDictionary<string, string>? UnusedKeys, IReadOnlyDictionary<string, string>? UsedKeys)> GetUsedAndUnusedKeys_Click(Bot bot)
     {
         var r = await asfService.BotGetUsedAndUnusedKeysAsync(bot.BotName);
-        if (r.IsSuccess && r.Content.TryGetValue(bot.BotName, out var response))
+        if (r.IsSuccess && r.Content?.TryGetValue(bot.BotName, out var response) == true)
             return (response.UnusedKeys, response.UsedKeys);
         return default;
     }
 
     public async void RedeemKeyBot_Click(Bot bot, IOrderedDictionary keys)
     {
-        var request = new BotGamesToRedeemInBackgroundRequest() { GamesToRedeemInBackground = (OrderedDictionary)keys };
-        await asfService.BotRedeemKeyAsync(bot.BotName, request);
+        try
+        {
+            var request = new BotGamesToRedeemInBackgroundRequest() { GamesToRedeemInBackground = (OrderedDictionary)keys };
+            await asfService.BotRedeemKeyAsync(bot.BotName, request);
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
+        }
     }
 
     public async Task<bool> ResetBotRedeemedKeysRecord_Click(Bot bot)
@@ -110,7 +134,15 @@ public partial class BotPageViewModel : ViewModelBase
 
     public async void GoToBotSettings_Click(Bot bot)
     {
-        await Browser2.OpenAsync(ASFService.Current.IPCUrl + "/bot/" + bot.BotName + "/config", BrowserLaunchMode.External);
+        try
+        {
+            await Browser2.OpenAsync(ASFService.Current.IPCUrl + "/bot/" + bot.BotName + "/config", BrowserLaunchMode.External);
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
+        }
     }
 
     public void EditBotFile_Click(Bot bot)
@@ -121,15 +153,23 @@ public partial class BotPageViewModel : ViewModelBase
 
     public async void DeleteBot_Click(Bot bot)
     {
-        var s = await MessageBox.ShowAsync(BDStrings.ASF_DeleteBotTip, button: MessageBox.Button.OKCancel);
-        if (s == MessageBox.Result.OK)
+        try
         {
-            var result = await asfService.BotDeleteAsync(bot.BotName);
-            if (result.IsSuccess)
+            var s = await MessageBox.ShowAsync(BDStrings.ASF_DeleteBotTip, button: MessageBox.Button.OKCancel);
+            if (s == MessageBox.Result.OK)
             {
-                ASFService.Current.SteamBotsSourceList.Remove(bot);
-                Toast.Show(ToastIcon.Success, BDStrings.ASF_DeleteBotSuccess);
+                var result = await asfService.BotDeleteAsync(bot.BotName);
+                if (result.IsSuccess)
+                {
+                    ASFService.Current.SteamBotsSourceList.Remove(bot);
+                    Toast.Show(ToastIcon.Success, BDStrings.ASF_DeleteBotSuccess);
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            // 绑定在命令上的 async void，异常逃逸会终止进程
+            ex.LogAndShowT();
         }
     }
 }

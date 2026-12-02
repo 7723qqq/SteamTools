@@ -4,7 +4,8 @@ var fColor = Console.ForegroundColor;
 var bColor = Console.BackgroundColor;
 try
 {
-    var isProcessElevated = IsProcessElevated(Process.GetCurrentProcess());
+    using var currentProcess = Process.GetCurrentProcess();
+    var isProcessElevated = IsProcessElevated(currentProcess);
     Console.WriteLine(string.Format(ToolStrings.Get("AdministratorStatus"), isProcessElevated));
 
     var hostsFilePath = Path.Combine(Environment.SystemDirectory, "drivers", "etc", "hosts");
@@ -18,7 +19,11 @@ try
         Console.WriteLine(text);
         Console.WriteLine("--------------------------------------------------");
 
-        File.WriteAllText(hostsFilePath, text);
+        // 只探测是否可写，不重写文件内容：重写会丢失原文件的编码（UTF-8 BOM / UTF-16），
+        // 写入中途失败还会截断 hosts 文件
+        using (File.Open(hostsFilePath, FileMode.Open, FileAccess.Write, FileShare.Read))
+        {
+        }
         Console.ForegroundColor = ConsoleColor.White;
         Console.BackgroundColor = ConsoleColor.DarkGreen;
         Console.WriteLine("OK");
@@ -63,6 +68,7 @@ static unsafe bool IsProcessElevated(Process process)
         // IsPrivilegedProcess
         // https://github.com/dotnet/runtime/pull/77355/files#diff-1c6f0e5208d48036e96fcc9c0243d93595f3ce16f2d1a50f51ba604d930ca69dR87
         PInvoke.Kernel32.SafeObjectHandle? token = null;
+        int error;
         try
         {
             if (PInvoke.AdvApi32.OpenProcessToken(handle,
@@ -80,13 +86,15 @@ static unsafe bool IsProcessElevated(Process process)
                     return elevation.TokenIsElevated != BOOL.FALSE;
                 }
             }
+
+            // 必须在释放令牌句柄之前读取，CloseHandle 会覆盖线程上最后一次 P/Invoke 错误码
+            error = Marshal.GetLastPInvokeError();
         }
         finally
         {
             token?.Dispose();
         }
 
-        var error = Marshal.GetLastPInvokeError();
         throw new Win32Exception(error);
 
         //using WindowsIdentity identity = new(handle);

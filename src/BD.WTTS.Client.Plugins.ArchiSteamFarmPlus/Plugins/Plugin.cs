@@ -120,19 +120,45 @@ public sealed class Plugin : PluginBase<Plugin>, IPlugin
 
     public override async ValueTask OnExit()
     {
-        if (ArchiSteamFarmServiceImpl.ASFProcessId.HasValue)
+        if (ArchiSteamFarmServiceImpl.ASFProcessId is { } processId)
         {
             try
             {
-                var process = Process.GetProcessById(ArchiSteamFarmServiceImpl.ASFProcessId.Value);
-                process.Kill();
-                process.Dispose();
+                using var process = Process.GetProcessById(processId);
+                // 进程号会被系统回收复用，必须确认目标仍然是 ASF，否则会结束掉无关进程
+                if (IsArchiSteamFarmProcess(process, ArchiSteamFarmServiceImpl.ASFProcessExecuteFilePath))
+                    process.Kill();
             }
             catch (ArgumentException)
             {
                 // 进程已经退出
             }
+            catch (Exception ex)
+            {
+                Log.Error(nameof(Plugin), ex, nameof(OnExit));
+            }
         }
         await base.OnExit();
+    }
+
+    /// <summary>
+    /// 判断进程是否为启动 ASF 时使用的可执行文件
+    /// </summary>
+    /// <param name="process">进程号对应的进程</param>
+    /// <param name="executeFilePath">启动 ASF 进程时使用的可执行文件路径</param>
+    static bool IsArchiSteamFarmProcess(Process process, string? executeFilePath)
+    {
+        try
+        {
+            var fileName = process.MainModule?.FileName;
+            if (string.IsNullOrEmpty(executeFilePath) || string.IsNullOrEmpty(fileName))
+                return false;
+            return string.Equals(Path.GetFullPath(fileName), Path.GetFullPath(executeFilePath), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // 读取进程模块信息失败（权限不足等）时无法确认目标进程，放弃结束
+            return false;
+        }
     }
 }
