@@ -152,7 +152,7 @@ Install_jq() {
             echo "请手动安装 jq 工具。"
             exit 1
         fi
-        echo "请手动安装 jq 工具。"
+        echo "jq 工具已安装。"
     fi
 }
 #精简版系统可能没有该工具
@@ -196,9 +196,8 @@ Show_Run() {
 
     if [ $response -eq 0 ]; then
         echo "程序已启动。"
-        exit 0 &
         # 用户点击了 "运行" 按钮，启动程序
-        /bin/sh -c "$base_path/$exec_name.sh"
+        "$base_path/$exec_name.sh"
     else
         # 用户点击了 "关闭" 按钮，退出脚本
         exit 0
@@ -270,7 +269,7 @@ Get_NewVer() {
 
 Download_File() {
     # 删除旧的文件
-    rm -rf $tar_path
+    rm -rf "$tar_path"
     title="安装"
     # 检查 o_sha384 是否为空
     if [ -z "$o_sha384" ]; then
@@ -432,7 +431,7 @@ InitDesktop() {
     cat <<EOT > "$target_dir/Watt Toolkit.desktop"
 [Desktop Entry]
 Name=Watt Toolkit
-Exec=$base_path/$exec_name.sh
+Exec="$base_path/$exec_name.sh"
 Icon=$base_path/Icons/Watt-Toolkit.png
 Terminal=false
 Type=Application

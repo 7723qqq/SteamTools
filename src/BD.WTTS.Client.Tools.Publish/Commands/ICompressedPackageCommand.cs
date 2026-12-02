@@ -59,6 +59,11 @@ interface ICompressedPackageCommand : ICommand
                         {
                             GenerateCompressedPackage(x, CloudFileType.TarZstd);
                         });
+                    if (zip)
+                        yield return InBackground(() =>
+                        {
+                            GenerateCompressedPackage(x, CloudFileType.Zip);
+                        });
                 }
             }).SelectMany(x => x).ToArray();
         ThreadTask.WaitAll(tasks);
@@ -74,14 +79,12 @@ interface ICompressedPackageCommand : ICommand
 
         GetCreatePackByCloudFileType(type)(packPath, item.Files);
 
-        using var fileStream = File.OpenRead(packPath);
-        var sha384 = Hashs.String.SHA384(fileStream);
-        var sha256 = Hashs.String.SHA256(fileStream);
+        var (sha256, sha384) = PublishFileHashHelper.ComputeFileHashes(packPath);
         AppPublishFileInfo info = new()
         {
             FileEx = fileEx,
             FilePath = packPath,
-            Length = fileStream.Length,
+            Length = new FileInfo(packPath).Length,
             SHA384 = sha384,
             SHA256 = sha256,
         };
@@ -105,6 +108,7 @@ interface ICompressedPackageCommand : ICommand
         CloudFileType.SevenZip => FileEx._7Z,
         CloudFileType.TarZstd => FileEx.TAR_ZST,
         CloudFileType.TarXz => FileEx.TAR_XZ,
+        CloudFileType.Zip => ".zip",
         CloudFileType.Json => FileEx.JSON,
         CloudFileType.Dll => ".dll",
         CloudFileType.Xml => ".xml",
@@ -131,6 +135,7 @@ interface ICompressedPackageCommand : ICommand
         CloudFileType.SevenZip => CreateSevenZipPack,
         CloudFileType.TarZstd => CreateZstdPack,
         CloudFileType.TarXz => CreateXZPack,
+        CloudFileType.Zip => CreateZipPack,
         _ => throw new ArgumentOutOfRangeException(nameof(cloudFileType), cloudFileType, null),
     };
 

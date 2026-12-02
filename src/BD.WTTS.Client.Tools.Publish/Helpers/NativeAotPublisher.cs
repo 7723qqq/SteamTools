@@ -86,10 +86,7 @@ static class NativeAotPublisher
             AttributesToSkip = FileAttributes.ReparsePoint,
         }).ToDictionary(path => Path.GetRelativePath(directory, path).Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
         // Keep the state key in sync with build/publish-native.ps1.
-        var canonicalOutput = Path.GetFullPath(directory)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .ToUpperInvariant();
-        var stateKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalOutput)));
+        var stateKey = NativePackageStateKey.Compute(directory, rid);
         var manifestPath = Path.Combine(root, "build", "artifacts", "native", rid, "package-state", $"{stateKey}.json");
         if (!File.Exists(manifestPath) || (File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException($"Native AOT payload manifest is missing or not a regular file: {manifestPath}");

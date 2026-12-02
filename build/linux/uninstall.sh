@@ -3,10 +3,10 @@ run_path=$(dirname "$0")
 base_path="$(dirname "$run_path")"
 exec_name="Steam++"
 app_name="Watt Toolkit"
-AppData="$XDG_DATA_HOME/Steam++"
+AppData="${XDG_DATA_HOME:-$HOME/.local/share}/Steam++"
 AppData_t="$HOME/.local/share/Steam++"
-Cache="$XDG_CACHE_HOME/Steam++"
-Cache_t="$HOME/.cache/Steam+"
+Cache="${XDG_CACHE_HOME:-$HOME/.cache}/Steam++"
+Cache_t="$HOME/.cache/Steam++"
 PROCESS_NAMES=("$exec_name" "$app_name")
 export LC_ALL=en_US.UTF-8
 #检查是否存在 Steam++.sh 避免卸载错误
@@ -77,7 +77,7 @@ zenity --question --text="是否删除证书?" --width=400
 delCer=$?
 
 if [ $delCer -eq 0 ]; then
-    certutil -D -d $HOME/.pki/nssdb -n "SteamTools"
+    certutil -D -d "$HOME/.pki/nssdb" -n "SteamTools"
 fi
 
 zenity --question --text="是否删除用户数据?" --width=400
@@ -85,15 +85,15 @@ zenity --question --text="是否删除用户数据?" --width=400
 delUserData=$?
 
 if [ $delUserData -eq 0 ]; then
-    rm -rf $AppData 2>/dev/null
-    rm -rf $AppData_t 2>/dev/null
-    certutil -D -d $HOME/.pki/nssdb -n "SteamTools"
+    rm -rf "$AppData" 2>/dev/null
+    rm -rf "$AppData_t" 2>/dev/null
+    certutil -D -d "$HOME/.pki/nssdb" -n "SteamTools"
 else
     echo "保留用户数据方便下次安装。"
     echo "如需删除可手动删除该目录:$AppData 或者 $AppData_t"
 fi
-rm -rf $Cache 2>/dev/null
-rm -rf $Cache_t 2>/dev/null
-rm -rf $base_path 2>/dev/null
+rm -rf "$Cache" 2>/dev/null
+rm -rf "$Cache_t" 2>/dev/null
+rm -rf "$base_path" 2>/dev/null
 rm -rf "$HOME/Desktop/Watt Toolkit.desktop" 2>/dev/null
 zenity --info --text="卸载完成!" --width=300

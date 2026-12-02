@@ -27,7 +27,7 @@ interface ILaunchAppTestCommand : ICommand
         path = path[..^runtimeconfigjsonfilename.Length] + exefileName;
         if (!File.Exists(path))
             return 0;
-        var process = Process.Start(path);
+        using var process = Process.Start(path);
         try
         {
             for (int i = 0; i < 8; i++)

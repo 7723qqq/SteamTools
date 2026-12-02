@@ -29,7 +29,8 @@ partial interface IMacOSBuildingUniversalBinaryCommand : ICommand
             Platform = Platform.Apple,
             DirectoryPath = arm64,
         };
-        IScanPublicDirectoryCommand.ScanPath(null, arm64Info);
+        if (!IScanPublicDirectoryCommand.ScanPath(null, arm64Info))
+            throw new DirectoryNotFoundException($"The Apple silicon binary directory was not found: {arm64}");
         foreach (var item in arm64Info.Files)
         {
             using var fileStream = File.OpenRead(item.FilePath);
@@ -43,7 +44,8 @@ partial interface IMacOSBuildingUniversalBinaryCommand : ICommand
             Platform = Platform.Apple,
             DirectoryPath = x64,
         };
-        IScanPublicDirectoryCommand.ScanPath(null, x64Info);
+        if (!IScanPublicDirectoryCommand.ScanPath(null, x64Info))
+            throw new DirectoryNotFoundException($"The Intel-based binary directory was not found: {x64}");
         foreach (var item in x64Info.Files)
         {
             using var fileStream = File.OpenRead(item.FilePath);
