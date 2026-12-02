@@ -193,28 +193,12 @@ sealed class HttpLocalRequestMiddleware
                         var headerName = item.Key[..^suffix.Length];
                         if (headerName.Equals("cookie", StringComparison.OrdinalIgnoreCase))
                         {
-                            // CookieContainer 只接受带名字的 Cookie，直接 Add 无名 Cookie 会抛 CookieException，
-                            // 导致整个请求以 500 结束，此处按 Cookie 头格式写入
-                            var cookieHeader = item.Value.ToString();
-                            if (!string.IsNullOrEmpty(cookieHeader))
-                            {
-                                try
-                                {
-                                    CookieHttpClient.CookieContainer.SetCookies(requestUri, cookieHeader);
-                                }
-                                catch (CookieException)
-                                {
-                                    // Cookie 头已直接转发到请求上，容器写入失败不影响本次请求
-                                }
-                            }
+                            ScriptRequestHeaderHelper.TrySetCookies(
+                                CookieHttpClient.CookieContainer, requestUri, item.Value.ToString());
                         }
                         if (headerName.Equals("referer", StringComparison.OrdinalIgnoreCase))
                         {
-                            // Referer 由客户端提供，格式非法时忽略而不是中断整个请求
-                            if (Uri.TryCreate(item.Value.ToString(), UriKind.Absolute, out var refererUri))
-                            {
-                                req.Headers.Referrer = refererUri;
-                            }
+                            ScriptRequestHeaderHelper.TrySetReferer(req, item.Value.ToString());
                         }
                         req.Headers.TryAddWithoutValidation(headerName, (IEnumerable<string?>)item.Value);
                     }
