@@ -10,15 +10,19 @@ static class DomainPatternHelper
     /// 表达式中是否存在必须用完整 URL 才能匹配的项目
     /// </summary>
     /// <remarks>
-    /// <see cref="DomainPattern"/> 逐项(分号分隔)解析：以 '/' 开头的是正则项，其余项按前缀匹配。
-    /// 只要某一项含 '/'（正则项，或带路径的域名），只按 host 匹配就永远匹配不到，必须用完整 URL 匹配；
-    /// 仅当所有项都是纯域名时才能走 host 快速路径。
+    /// <see cref="DomainPattern"/> 逐项(分号分隔)解析：以 '/' 开头的项是正则项，编译体是 <c>s[1..]</c>
+    /// （只有开头的 '/' 是分隔符，结尾的 '/' 属于正则正文，会参与匹配）；
+    /// 其余项按 <c>^{转义后的前缀}</c> 匹配。
+    /// 因此判定依据是「编译体里是否含 '/'」：含 '/' 的项可能要求路径，只按 host 匹配会漏掉；
+    /// 不含 '/' 的项（例如 <c>/^api\.example\.com$</c>）锚定主机，走完整 URL 反而匹配不到。
     /// </remarks>
     public static bool ContainsPathItem(string domainPattern)
     {
         foreach (var item in domainPattern.Split(DomainPattern.GeneralSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (item.Contains('/'))
+            // 正则项的编译体是 s[1..]，开头的 '/' 只是分隔符，不能算进正文
+            var body = item.StartsWith('/') ? item[1..] : item;
+            if (body.Contains('/'))
                 return true;
         }
         return false;
