@@ -190,22 +190,7 @@ sealed class HttpLocalRequestMiddleware
                 {
                     if (item.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                     {
-                        var headerName = item.Key[..^suffix.Length];
-                        if (headerName.Equals("cookie", StringComparison.OrdinalIgnoreCase))
-                        {
-                            CookieHttpClient.CookieContainer.Add(new Cookie
-                            {
-                                CommentUri = requestUri,
-                                Domain = requestUri.Host,
-                                Value = item.Value
-                            });
-                        }
-                        if (headerName.Equals("referer", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var refererUri = new Uri(item.Value.ToString());
-                            req.Headers.Referrer = refererUri;
-                        }
-                        req.Headers.TryAddWithoutValidation(headerName, (IEnumerable<string?>)item.Value);
+                        ScriptRequestHeaderHelper.ApplyScriptHeader(req, item.Key[..^suffix.Length], item.Value);
                     }
                 }
                 req.Headers.UserAgent.ParseAdd(context.Request.Headers.UserAgent);

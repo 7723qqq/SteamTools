@@ -22,6 +22,7 @@ public class FixedWrapPanel : Panel, INavigableContainer
     static FixedWrapPanel()
     {
         AffectsMeasure<FixedWrapPanel>(ItemsPerLineProperty);
+        AffectsMeasure<FixedWrapPanel>(SpacingProperty);
     }
 
     /// <summary>
@@ -88,14 +89,16 @@ public class FixedWrapPanel : Panel, INavigableContainer
         var panelSize = default(MutableSize);
         var lineSize = default(MutableSize);
         int itemsInCurrentLine = 0;
-        double itemWidth = (constraint.Width - (Spacing * (ItemsPerLine - 1))) / ItemsPerLine;
+        // A non positive count would divide by zero and measure every child with an infinite width.
+        int itemsPerLine = Math.Max(1, ItemsPerLine);
+        double itemWidth = (constraint.Width - (Spacing * (itemsPerLine - 1))) / itemsPerLine;
 
         foreach (var child in Children)
         {
             child.Measure(new Size(itemWidth, constraint.Height));
             var childSize = child.DesiredSize;
 
-            if (itemsInCurrentLine == ItemsPerLine)
+            if (itemsInCurrentLine == itemsPerLine)
             {
                 // Start a new line
                 panelSize.Width = Math.Max(panelSize.Width, lineSize.Width);
@@ -122,7 +125,8 @@ public class FixedWrapPanel : Panel, INavigableContainer
     /// <inheritdoc/>
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var itemWidth = (finalSize.Width - (Spacing * (ItemsPerLine - 1))) / ItemsPerLine;
+        int itemsPerLine = Math.Max(1, ItemsPerLine);
+        var itemWidth = (finalSize.Width - (Spacing * (itemsPerLine - 1))) / itemsPerLine;
         var position = default(MutablePoint);
         var lineHeight = 0.0;
         int itemsInCurrentLine = 0;
@@ -130,7 +134,7 @@ public class FixedWrapPanel : Panel, INavigableContainer
         {
             foreach (var child in Children)
             {
-                if (itemsInCurrentLine == ItemsPerLine)
+                if (itemsInCurrentLine == itemsPerLine)
                 {
                     // Move to the next line
                     position.X = 0;

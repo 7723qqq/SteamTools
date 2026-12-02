@@ -18,19 +18,49 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    static readonly DiagnosticDescriptor NonPartialContainingTypeDiagnostic = new(
+        id: "WTTSGEN002",
+        title: "Containing type of settings generation target must be partial",
+        messageFormat: "Containing type '{0}' of '{1}' must be declared partial, otherwise the generated declaration does not compile",
+        category: "BD.WTTS.Generators",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    static readonly DiagnosticDescriptor UnsupportedTypeKindDiagnostic = new(
+        id: "WTTSGEN003",
+        title: "Settings generation only supports classes and record classes",
+        messageFormat: "Type '{0}' in the declaration chain of '{1}' must be a class or record class, struct / record struct / interface are not supported",
+        category: "BD.WTTS.Generators",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    sealed record TypeModel(
+        string Name,
+        string Accessibility,
+        bool IsStatic,
+        bool IsAbstract,
+        bool IsSealed,
+        bool IsPartial,
+        bool IsClass,
+        string Keyword,
+        ImmutableArray<string> TypeParameters,
+        ImmutableArray<string> TypeParameterConstraints);
+
     sealed record TargetModel(
         string HintName,
         string? Namespace,
-        string TypeName,
         bool IsPartial,
         Location? Location,
+        TypeModel Type,
+        ImmutableArray<TypeModel> ContainingTypes,
         ImmutableArray<(string Name, string TypeDisplay)> Members);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        // 覆盖全部类型声明，struct / record struct / interface 目标同样给出诊断而不是静默跳过
         var targets = context.SyntaxProvider.ForAttributeWithMetadataName(
             AttributeGenerator.AttributeMetadataName,
-            predicate: static (node, _) => node is ClassDeclarationSyntax,
+            predicate: static (node, _) => node is TypeDeclarationSyntax,
             transform: static (ctx, _) => CreateModel(ctx))
             .Where(static m => m is not null);
 
@@ -39,9 +69,43 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             if (model is null)
                 return;
 
+            // struct / record struct / interface 无法生成合法声明（sealed 等修饰符无效），给出诊断
+            if (!model.Type.IsClass)
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    UnsupportedTypeKindDiagnostic,
+                    model.Location,
+                    model.Type.Name,
+                    model.Type.Name));
+                return;
+            }
+
             if (!model.IsPartial)
             {
-                spc.ReportDiagnostic(Diagnostic.Create(NonPartialTypeDiagnostic, model.Location, model.TypeName));
+                spc.ReportDiagnostic(Diagnostic.Create(NonPartialTypeDiagnostic, model.Location, model.Type.Name));
+                return;
+            }
+
+            foreach (var containingType in model.ContainingTypes)
+            {
+                // 外层类型不是类时同样无法生成合法声明
+                if (!containingType.IsClass)
+                {
+                    spc.ReportDiagnostic(Diagnostic.Create(
+                        UnsupportedTypeKindDiagnostic,
+                        model.Location,
+                        containingType.Name,
+                        model.Type.Name));
+                    return;
+                }
+                // 外层类型不是 partial 时生成结果会触发 CS0260，改为给出诊断
+                if (containingType.IsPartial)
+                    continue;
+                spc.ReportDiagnostic(Diagnostic.Create(
+                    NonPartialContainingTypeDiagnostic,
+                    model.Location,
+                    containingType.Name,
+                    model.Type.Name));
                 return;
             }
 
@@ -52,27 +116,137 @@ public sealed class SettingsGenerator : IIncrementalGenerator
                 code.Append("namespace ").Append(model.Namespace).AppendLine(";");
                 code.AppendLine();
             }
-            code.Append("partial class ").AppendLine(model.TypeName);
-            code.AppendLine("{");
+
+            // 嵌套类型必须逐层声明，否则会在命名空间中生成同名类型
+            var indentation = string.Empty;
+            foreach (var containingType in model.ContainingTypes)
+            {
+                AppendTypeDeclaration(code, containingType, indentation);
+                code.Append(indentation).AppendLine("{");
+                indentation += "    ";
+            }
+
+            AppendTypeDeclaration(code, model.Type, indentation);
+            code.Append(indentation).AppendLine("{");
             foreach (var (name, typeDisplay) in model.Members)
             {
-                code.Append("    // ").Append(name).Append(": ").AppendLine(typeDisplay);
+                code.Append(indentation).Append("    // ").Append(name).Append(": ").AppendLine(typeDisplay);
             }
-            code.AppendLine("}");
+            code.Append(indentation).AppendLine("}");
+
+            foreach (var _ in model.ContainingTypes)
+            {
+                indentation = indentation.Substring(0, Math.Max(0, indentation.Length - 4));
+                code.Append(indentation).AppendLine("}");
+            }
 
             spc.AddSource($"{model.HintName}.g.cs", SourceText.From(code.ToString(), Encoding.UTF8));
         });
     }
 
+    static void AppendTypeDeclaration(
+        StringBuilder code,
+        TypeModel type,
+        string indentation)
+    {
+        code.Append(indentation);
+        // 可访问性与其它修饰符必须与手写声明一致，否则生成结果无法编译
+        if (!string.IsNullOrEmpty(type.Accessibility))
+            code.Append(type.Accessibility).Append(' ');
+        if (type.IsStatic)
+            code.Append("static ");
+        if (type.IsAbstract)
+            code.Append("abstract ");
+        if (type.IsSealed)
+            code.Append("sealed ");
+        code.Append("partial ").Append(type.Keyword).Append(' ').Append(type.Name);
+        if (!type.TypeParameters.IsDefaultOrEmpty)
+        {
+            code.Append('<').Append(string.Join(", ", type.TypeParameters)).Append('>');
+        }
+        code.AppendLine();
+        foreach (var constraint in type.TypeParameterConstraints)
+        {
+            code.Append(indentation).Append("    ").AppendLine(constraint);
+        }
+    }
+
+    static TypeModel CreateTypeModel(INamedTypeSymbol symbol)
+    {
+        var typeParameters = ImmutableArray.CreateBuilder<string>();
+        var constraints = ImmutableArray.CreateBuilder<string>();
+        foreach (var typeParameter in symbol.TypeParameters)
+        {
+            typeParameters.Add(typeParameter.Name);
+            var parts = new List<string>();
+            if (typeParameter.HasReferenceTypeConstraint)
+                parts.Add(typeParameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated ? "class?" : "class");
+            if (typeParameter.HasValueTypeConstraint)
+                parts.Add(typeParameter.HasUnmanagedTypeConstraint ? "unmanaged" : "struct");
+            if (typeParameter.HasNotNullConstraint)
+                parts.Add("notnull");
+            foreach (var constraintType in typeParameter.ConstraintTypes)
+                parts.Add(constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            if (typeParameter.HasConstructorConstraint)
+                parts.Add("new()");
+            if (parts.Count != 0)
+                constraints.Add($"where {typeParameter.Name} : {string.Join(", ", parts)}");
+        }
+
+        return new TypeModel(
+            symbol.Name,
+            GetAccessibility(symbol),
+            symbol.IsStatic,
+            symbol.IsAbstract,
+            symbol.IsSealed,
+            IsPartialDeclaration(symbol),
+            symbol.TypeKind == TypeKind.Class,
+            GetKeyword(symbol),
+            typeParameters.ToImmutable(),
+            constraints.ToImmutable());
+    }
+
+    /// <summary>
+    /// 类型是否声明为 partial，任一声明带 partial 修饰符即为 partial
+    /// </summary>
+    static bool IsPartialDeclaration(INamedTypeSymbol symbol)
+    {
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is TypeDeclarationSyntax declaration &&
+                declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 声明关键字，非类类型（struct / record struct / interface）在此之前已被诊断拦截
+    /// </summary>
+    static string GetKeyword(INamedTypeSymbol symbol) => symbol.IsRecord ? "record" : "class";
+
+    static string GetAccessibility(INamedTypeSymbol symbol) => symbol.DeclaredAccessibility switch
+    {
+        Accessibility.Public => "public",
+        Accessibility.Internal => "internal",
+        Accessibility.Protected => "protected",
+        Accessibility.ProtectedOrInternal => "protected internal",
+        Accessibility.ProtectedAndInternal => "private protected",
+        Accessibility.Private => "private",
+        _ => string.Empty,
+    };
+
     static TargetModel? CreateModel(GeneratorAttributeSyntaxContext context)
     {
-        if (context.TargetNode is not ClassDeclarationSyntax classDecl ||
+        if (context.TargetNode is not TypeDeclarationSyntax typeDecl ||
             context.TargetSymbol is not INamedTypeSymbol symbol)
         {
             return null;
         }
 
-        var isPartial = classDecl.Modifiers.Any(SyntaxKind.PartialKeyword);
+        var isPartial = typeDecl.Modifiers.Any(SyntaxKind.PartialKeyword);
         var ns = symbol.ContainingNamespace.IsGlobalNamespace
             ? null
             : symbol.ContainingNamespace.ToDisplayString();
@@ -82,6 +256,14 @@ public sealed class SettingsGenerator : IIncrementalGenerator
             .Replace('>', '_')
             .Replace(',', '_')
             .Replace(' ', '_');
+
+        var containingTypes = ImmutableArray.CreateBuilder<TypeModel>();
+        for (var containingType = symbol.ContainingType;
+            containingType != null;
+            containingType = containingType.ContainingType)
+        {
+            containingTypes.Insert(0, CreateTypeModel(containingType));
+        }
 
         var members = ImmutableArray.CreateBuilder<(string, string)>();
         foreach (var prop in symbol.GetMembers().OfType<IPropertySymbol>())
@@ -94,9 +276,10 @@ public sealed class SettingsGenerator : IIncrementalGenerator
         return new TargetModel(
             hintName,
             ns,
-            symbol.Name,
             isPartial,
-            classDecl.Identifier.GetLocation(),
+            typeDecl.Identifier.GetLocation(),
+            CreateTypeModel(symbol),
+            containingTypes.ToImmutable(),
             members.ToImmutable());
     }
 }

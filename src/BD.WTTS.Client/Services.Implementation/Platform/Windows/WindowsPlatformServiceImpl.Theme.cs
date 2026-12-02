@@ -89,8 +89,10 @@ partial class WindowsPlatformServiceImpl
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            // 跟随系统主题失败时功能会静默失效，记录日志便于排查
+            Log.Error(TAG, ex, "SetLightOrDarkThemeFollowingSystem fail, enable: {0}", enable);
         }
     }
 }

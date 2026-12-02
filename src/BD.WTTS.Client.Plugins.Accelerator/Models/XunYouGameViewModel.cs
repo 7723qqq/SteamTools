@@ -199,23 +199,16 @@ sealed class LastAccelerateTimeComparer : IComparer<XunYouGameViewModel>
     {
         if (x == null || y == null)
             return 0;
-        if (x.IsAccelerating)
+        // 两者状态相同时必须返回 0，否则比较器不满足反对称性，排序结果不稳定
+        if (x.IsAccelerating != y.IsAccelerating)
         {
-            return -1;
+            return x.IsAccelerating ? -1 : 1;
         }
-        else if (y.IsAccelerating)
+        if (x.IsAccelerated != y.IsAccelerated)
         {
-            return 1;
+            return x.IsAccelerated ? -1 : 1;
         }
-        if (x.IsAccelerated)
-        {
-            return -1;
-        }
-        else if (y.IsAccelerated)
-        {
-            return 1;
-        }
-        else if (x.LastAccelerateTime.HasValue && y.LastAccelerateTime.HasValue)
+        if (x.LastAccelerateTime.HasValue && y.LastAccelerateTime.HasValue)
         {
             return y.LastAccelerateTime.Value.CompareTo(x.LastAccelerateTime.Value);
         }

@@ -14,14 +14,18 @@ public sealed partial class AllGamesListPageViewModel : WindowViewModel
             Task2.InBackground(() =>
             {
                 var games = XunYouSDK.GetAllGames();
-                if (games != null)
+                if (games == null)
+                    return;
+
+                // 集合绑定在界面上，只能在 UI 线程上修改
+                MainThread2.BeginInvokeOnMainThread(() =>
                 {
                     XunYouGames.Clear();
                     foreach (var game in games)
                     {
                         XunYouGames.Add(new XunYouGameViewModel(game));
                     }
-                }
+                });
             });
         }
     }

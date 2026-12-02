@@ -73,11 +73,6 @@ public class CarouselItems : ItemsControl
     {
         base.OnApplyTemplate(e);
 
-        _itemCountSubscription?.Dispose();
-        _itemCountSubscription = null;
-        _selectedIndexSubscription?.Dispose();
-        _selectedIndexSubscription = null;
-
         _carouselControl = e.NameScope.Find<Carousel>("CarouselControl");
         _leftButton = e.NameScope.Find<Button>("Left");
         _rightButton = e.NameScope.Find<Button>("Right");
@@ -92,16 +87,29 @@ public class CarouselItems : ItemsControl
             _rightButton.Command = ReactiveCommand.Create(SwiperNext);
         }
 
-        if (_carouselControl != null)
-        {
-            _itemCountSubscription = _carouselControl.GetObservable(Carousel.ItemCountProperty)
-               .Subscribe(_ => SwipersLoad());
+        SubscribeCarousel();
+        RefreshItemsSource();
+    }
 
-            _selectedIndexSubscription = _carouselControl.GetObservable(Carousel.SelectedIndexProperty)
-              .Subscribe(_ => SwipersLoad());
+    /// <summary>
+    /// Observe the inner carousel, the template is applied once while the control can be
+    /// detached and attached again by page navigation.
+    /// </summary>
+    void SubscribeCarousel()
+    {
+        _itemCountSubscription?.Dispose();
+        _itemCountSubscription = null;
+        _selectedIndexSubscription?.Dispose();
+        _selectedIndexSubscription = null;
 
-            RefreshItemsSource();
-        }
+        if (_carouselControl == null)
+            return;
+
+        _itemCountSubscription = _carouselControl.GetObservable(Carousel.ItemCountProperty)
+           .Subscribe(_ => SwipersLoad());
+
+        _selectedIndexSubscription = _carouselControl.GetObservable(Carousel.SelectedIndexProperty)
+          .Subscribe(_ => SwipersLoad());
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -126,6 +134,10 @@ public class CarouselItems : ItemsControl
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
+        // Detaching releases the carousel subscriptions, a cached page is attached again without
+        // reapplying the template so they have to be restored here.
+        SubscribeCarousel();
+        SwipersLoad();
         UpdateTimer();
     }
 
@@ -198,7 +210,9 @@ public class CarouselItems : ItemsControl
     {
         if (_carouselControl != null)
         {
-            var items = ItemsSource?.Batch(ItemsPerPage);
+            // The inner panel binds its ItemsPerLine to ItemsPerPage, a non positive page size
+            // cannot be laid out.
+            var items = ItemsSource?.Batch(Math.Max(1, ItemsPerPage));
             _carouselControl.ItemsSource = items;
         }
     }

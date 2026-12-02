@@ -144,10 +144,18 @@ public abstract class SettingsPropertyBase<TValue> : SettingsPropertyBase, INoti
 
     protected async void OnValueChanged(TValue? oldValue, TValue? newValue)
     {
-        await MainThread2.InvokeOnMainThreadAsync(() =>
+        try
         {
-            ValueChanged?.Invoke(this, new SettingsPropertyValueChangedEventArgs<TValue>(oldValue, newValue));
-        });
+            await MainThread2.InvokeOnMainThreadAsync(() =>
+            {
+                ValueChanged?.Invoke(this, new SettingsPropertyValueChangedEventArgs<TValue>(oldValue, newValue));
+            });
+        }
+        catch (Exception ex)
+        {
+            // async void 未捕获的异常会导致进程崩溃
+            Log.Error(nameof(SettingsPropertyBase<TValue>), ex, "OnValueChanged fail.");
+        }
     }
 
     readonly Dictionary<PropertyChangedEventHandler, (EventHandler<SettingsPropertyValueChangedEventArgs<TValue>> Handler, int Count)>

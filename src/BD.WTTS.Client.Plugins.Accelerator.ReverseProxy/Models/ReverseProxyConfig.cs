@@ -32,11 +32,7 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         domainConfigs = new();
         scriptsContent = new();
         AddDomainConfigs(domainConfigs, reverseProxyService.ProxyDomains);
-        hasPathPattern = domainConfigs.Keys.Any(static k =>
-        {
-            var raw = k.ToString();
-            return raw.StartsWith('/') && raw.AsSpan(1).Contains('/');
-        });
+        hasPathPattern = domainConfigs.Keys.Any(static k => DomainPatternHelper.ContainsPathItem(k.ToString()));
         scriptConfigs = BuildScriptConfigs(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
         scriptHostMatchers = BuildScriptHostMatchers(reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
         LoadScriptContent(scriptsContent, reverseProxyService.IsEnableScript, reverseProxyService.Scripts);
@@ -288,10 +284,8 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     IDomainConfig? LookupDomainConfig(string target)
     {
-        foreach (var item in domainConfigs)
-            if (item.Key.IsMatch(target))
-                return item.Value;
-        return null;
+        // 命中即会被本应用根证书解密，匹配必须落在域名边界上（见 DomainPatternHelper）
+        return DomainPatternHelper.TryGetMatch(domainConfigs, target, out var value) ? value : null;
     }
 
     void CacheDomainConfig(string cacheKey, IDomainConfig? value)

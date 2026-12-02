@@ -44,7 +44,15 @@ public static class Animations
         var page = border.GetVisualParent();
         if (page == null)
         {
-            border.AttachedToVisualTree += (sender, e) => { SetEnableAnimations(border, value); };
+            // Hook once and unhook again, otherwise every call made before the control is attached
+            // stacks another handler that keeps running on each later attachment.
+            EventHandler<VisualTreeAttachmentEventArgs>? handler = null;
+            handler = (_, _) =>
+            {
+                border.AttachedToVisualTree -= handler;
+                SetEnableAnimations(border, value);
+            };
+            border.AttachedToVisualTree += handler;
             return;
         }
 

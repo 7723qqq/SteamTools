@@ -52,6 +52,7 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
             }
 
             var closed = 0;
+            long lastSendFailureTicks = 0;
             void CloseHandle()
             {
                 if (Interlocked.Exchange(ref closed, 1) == 0)
@@ -88,7 +89,18 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
                     }
                     finally
                     {
-                        WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress);
+                        // 重新注入失败等于丢包，DNS 请求会直接超时；忽略返回值会让这类故障无法定位。
+                        // 每个包都会走到这里，所以按秒节流，避免持续失败时刷爆日志。
+                        if (!WinDivert.WinDivertSend(handle, winDivertBuffer, packetLength, ref winDivertAddress) &&
+                            !cancellationToken.IsCancellationRequested)
+                        {
+                            var now = Environment.TickCount64;
+                            if (now - Interlocked.Read(ref lastSendFailureTicks) > 1000)
+                            {
+                                Interlocked.Exchange(ref lastSendFailureTicks, now);
+                                logger.LogWarning("WinDivertSend failed, the packet was dropped.");
+                            }
+                        }
                     }
                 }
             }
@@ -124,6 +136,7 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
         }
 
         var domain = question.Name;
+        // IsMatch 内部按域名边界匹配（DomainPatternHelper），store.steampowered.com.evil.com 不会被拦截
         if (!reverseProxyConfig.IsMatch(question.Name.ToString()))
         {
             return;

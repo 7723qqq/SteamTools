@@ -26,8 +26,9 @@ public sealed partial class AcceleratorPageViewModel
                     {
                         Name = list.Name,
                         IconUrl = list.IconUrl ?? string.Empty,
+                        // 分组数据可能不带子项目（Items 为 null），此处不能直接解引用
                         EnableProxyDomainVMs = new(
-                            list.Items!
+                            (list.Items ?? [])
                                 .Where(i => i.ThreeStateEnable != false)
                                 .Select(i => new ProxyDomainViewModel(i.Name, i.ProxyType, "https://" + i.ListenDomainNames.Split(";")[0],
                                                                     i.Items?
@@ -39,7 +40,8 @@ public sealed partial class AcceleratorPageViewModel
                     .ToList();
 
                 EnableProxyDomainGroupVMs = enableGroupDomain.AsReadOnly();
-            });
+            })
+            .AddTo(this);
 
         StartProxyCommand = ReactiveCommand.Create(() =>
         {

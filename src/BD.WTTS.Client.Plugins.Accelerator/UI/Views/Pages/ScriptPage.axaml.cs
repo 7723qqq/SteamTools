@@ -7,7 +7,8 @@ public partial class ScriptPage : PageBase<ScriptPageViewModel>
     public ScriptPage()
     {
         InitializeComponent();
-        this.SetViewModel<ScriptPageViewModel>();
+        // 页面每次导航都会重建，视图模型使用缓存实例，避免每次导航都新增一条对单例脚本列表的订阅
+        this.SetViewModel<ScriptPageViewModel>(true);
 
         //StoreButton.Click += StoreButton_Click;
     }
