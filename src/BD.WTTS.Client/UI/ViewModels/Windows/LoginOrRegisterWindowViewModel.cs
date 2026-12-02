@@ -96,7 +96,15 @@ public partial class LoginOrRegisterWindowViewModel : WindowViewModel, SendSmsUI
                 parameter = Constants.Urls.OfficialWebsite_Box_Privacy;
                 break;
         }
-        await Browser2.OpenAsync(parameter);
+        // 由 ReactiveCommand 调用的 async void，异常会直接终止进程
+        try
+        {
+            await Browser2.OpenAsync(parameter);
+        }
+        catch (Exception ex)
+        {
+            Toast.LogAndShowT(ex);
+        }
     }
 
     IEnumerable<ExternalLoginChannelViewModel> GetFastLoginChannels()

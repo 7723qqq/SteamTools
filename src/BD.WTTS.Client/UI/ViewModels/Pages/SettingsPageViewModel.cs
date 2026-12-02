@@ -70,21 +70,29 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
 #if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
     public async void SelectSteamProgramLocation()
     {
-        AvaloniaFilePickerFileTypeFilter fileTypes = new AvaloniaFilePickerFileTypeFilter.Item[] {
-            new("Steam") {
-                Patterns = OperatingSystem.IsWindows() ? new[] { "steam.exe" } : new[] { "*" },
-                //MimeTypes =
-                //AppleUniformTypeIdentifiers =
-                },
-        };
-        await FilePicker2.PickAsync((path) =>
+        // 绑定到 XAML 命令的 async void，异常会直接终止进程
+        try
         {
-            if (!string.IsNullOrEmpty(path) && !string.Equals(path, SteamSettings.SteamProgramPath.Value, StringComparison.Ordinal))
+            AvaloniaFilePickerFileTypeFilter fileTypes = new AvaloniaFilePickerFileTypeFilter.Item[] {
+                new("Steam") {
+                    Patterns = OperatingSystem.IsWindows() ? new[] { "steam.exe" } : new[] { "*" },
+                    //MimeTypes =
+                    //AppleUniformTypeIdentifiers =
+                    },
+            };
+            await FilePicker2.PickAsync((path) =>
             {
-                SteamSettings.SteamProgramPath.Value = path;
-                Toast.Show(ToastIcon.Info, AppResources.Settings_Steam_PathNativeRestart);
-            }
-        }, fileTypes);
+                if (!string.IsNullOrEmpty(path) && !string.Equals(path, SteamSettings.SteamProgramPath.Value, StringComparison.Ordinal))
+                {
+                    SteamSettings.SteamProgramPath.Value = path;
+                    Toast.Show(ToastIcon.Info, AppResources.Settings_Steam_PathNativeRestart);
+                }
+            }, fileTypes);
+        }
+        catch (Exception ex)
+        {
+            Toast.LogAndShowT(ex);
+        }
     }
 
     public void SetBackgroundImagePath(string? imagePath)
@@ -114,14 +122,22 @@ public sealed partial class SettingsPageViewModel : TabItemViewModel
 
     public async void EditSteamParameter()
     {
-        var vm = new TextBoxWindowViewModel
+        // 绑定到 XAML 命令的 async void，异常会直接终止进程
+        try
         {
-            InputType = TextBoxWindowViewModel.TextBoxInputType.TextBox,
-            Value = SteamSettings.SteamStratParameter.Value,
-        };
-        if (await IWindowManager.Instance.ShowTaskDialogAsync(vm, AppResources.Edit + " " + AppResources.Settings_Steam_SteamStratParameter, subHeader: Strings.L10nCore_SteamLaunchParametersHint, isDialog: false, isCancelButton: true))
+            var vm = new TextBoxWindowViewModel
+            {
+                InputType = TextBoxWindowViewModel.TextBoxInputType.TextBox,
+                Value = SteamSettings.SteamStratParameter.Value,
+            };
+            if (await IWindowManager.Instance.ShowTaskDialogAsync(vm, AppResources.Edit + " " + AppResources.Settings_Steam_SteamStratParameter, subHeader: Strings.L10nCore_SteamLaunchParametersHint, isDialog: false, isCancelButton: true))
+            {
+                SteamSettings.SteamStratParameter.Value = vm.Value;
+            }
+        }
+        catch (Exception ex)
         {
-            SteamSettings.SteamStratParameter.Value = vm.Value;
+            Toast.LogAndShowT(ex);
         }
     }
 #endif

@@ -284,10 +284,8 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     IDomainConfig? LookupDomainConfig(string target)
     {
-        foreach (var item in domainConfigs)
-            if (item.Key.IsMatch(target))
-                return item.Value;
-        return null;
+        // 命中即会被本应用根证书解密，匹配必须落在域名边界上（见 DomainPatternHelper）
+        return DomainPatternHelper.TryGetMatch(domainConfigs, target, out var value) ? value : null;
     }
 
     void CacheDomainConfig(string cacheKey, IDomainConfig? value)
