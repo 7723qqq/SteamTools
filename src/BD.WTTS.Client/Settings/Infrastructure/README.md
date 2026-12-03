@@ -63,7 +63,7 @@
 | 差异 | src | 上游 | 性质 |
 | --- | --- | --- | --- |
 | 基类 | `SettingsPropertyBase<TValue>`（非可空） | `SettingsPropertyBase<TValue?>`（`Nullable<TValue>`） | 重构：src 不允许值类型设置为 null，`Default` 与 `Value` 都是 `TValue` |
-| 访问器 / 同步根 / `CanOnChange` / `Reset(bool)` | 同引用类型分支 | 无 | 修复 |
+| 访问器 / 同步根 / `CanOnChange` / `Reset(bool)` | 同引用类型分支 | 访问器用 `Expression.Lambda(...).Compile()`；`OnChange` 用 `ISettings.SaveStatus[typeof(TSettings)]`；无同步根；`Reset()` | 修复 |
 
 ### `Abstractions/SettingsPropertyBase.cs`
 
