@@ -93,9 +93,35 @@ public sealed class UX23ProxyStartErrorMessageTest
         Assert.Multiple(() =>
         {
             Assert.That(message, Is.Not.Null.And.Not.Empty);
-            Assert.That(message, Is.EqualTo(Strings.CommunityFix_OnRunCatch));
+            // FIX43：未处理异常改用专属资源串（原先与未知失败码共用 CommunityFix_OnRunCatch），
+            // 断言强度不变：仍然钉住这个失败码对应的确切资源
+            Assert.That(message, Is.EqualTo(Strings.CommunityFix_StartProxyUnhandledException));
             Assert.That(message, Does.Not.Contain("System."));
             Assert.That(message, Does.Not.Contain("Exception"));
+        });
+    }
+
+    /// <summary>
+    /// FIX43：ICU 检测失败与设置反序列化失败各自有专属资源串，不再与未知失败码共用通用文案
+    /// </summary>
+    [Test]
+    public void IcuAndSettingsDeserializationFailuresUseTheirOwnResources()
+    {
+        var icu = ProxyService.GetStartProxyErrorMessage(StartProxyResultCode.IcuTestFail, ports);
+        var deserialize = ProxyService.GetStartProxyErrorMessage(StartProxyResultCode.DeserializeReverseProxySettingsFail, ports);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Strings.CommunityFix_IcuTestFail, Is.Not.Null.And.Not.Empty);
+            Assert.That(Strings.CommunityFix_DeserializeSettingsFail, Is.Not.Null.And.Not.Empty);
+
+            Assert.That(icu, Is.EqualTo(Strings.CommunityFix_IcuTestFail));
+            Assert.That(deserialize, Is.EqualTo(Strings.CommunityFix_DeserializeSettingsFail));
+
+            // 三种原因必须给出三种不同的提示，且都不再退化成通用文案
+            Assert.That(icu, Is.Not.EqualTo(Strings.CommunityFix_OnRunCatch));
+            Assert.That(deserialize, Is.Not.EqualTo(Strings.CommunityFix_OnRunCatch));
+            Assert.That(icu, Is.Not.EqualTo(deserialize));
         });
     }
 

@@ -71,5 +71,7 @@ public partial class Settings_UI : UserControl
     {
         MessageBox.ClearRememberChoose();
         Log.Info(nameof(Settings_UI), "已清空不再提醒的消息框设置");
+        // 点击后必须有可见反馈：原先只写日志，用户会以为按钮没有反应
+        Toast.Show(ToastIcon.Success, Strings.RememberChooseResetSuccess);
     }
 }

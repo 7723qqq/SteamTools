@@ -87,10 +87,10 @@ public sealed partial class AuthenticatorHomePageViewModel
     /// 搜索无结果时的空态文案。
     /// </summary>
     /// <remarks>
-    /// 现有 Strings 资源里没有「无搜索结果」条目，而本任务不允许新增 Strings.resx 条目，
-    /// 这里先硬编码中文，待资源条目补齐后替换为 <c>Strings.LocalAuth_NoSearchResult</c>。
+    /// 文案来自资源 <c>Strings.LocalAuth_NoSearchResult</c>（zh / en / zh-Hant 三份 resx 都有条目），
+    /// 不再硬编码中文。
     /// </remarks>
-    internal const string NoSearchResultText = "无搜索结果";
+    internal static string NoSearchResultText => Strings.LocalAuth_NoSearchResult;
 
     /// <summary>
     /// 空态文案。
@@ -376,22 +376,24 @@ public sealed partial class AuthenticatorHomePageViewModel
     /// </summary>
     /// <remarks>
     /// 云同步入口在 <c>AuthenticatorHomePage.axaml</c> 里整段被注释掉，用户没有删除云端副本的入口，
-    /// 所以这段说明必须同时出现在确认框与失败提示里。现有 Strings 资源没有对应条目，
-    /// 而本任务不允许新增 Strings.resx 条目，这里先硬编码中文，待资源条目补齐后替换。
+    /// 所以这段说明必须同时出现在确认框与失败提示里。文案来自资源
+    /// <c>Strings.LocalAuth_CloudCopyRemains</c>，它是一句自带句末标点的分句（英文以小写开头，
+    /// 因为它总是接在前缀或分隔符之后），前面由 <c>Strings.LocalAuth_IfCloudDeleteFails</c>
+    /// （自带连接标点）或语言中立的 <c>": "</c> 接上，不再拼接硬编码的中文标点。
     /// </remarks>
-    internal const string LocalOnlyDeleteTip = "只会删除本地令牌，云端副本仍然保留";
+    internal static string LocalOnlyDeleteTip => Strings.LocalAuth_CloudCopyRemains;
 
     /// <summary>
     /// 删除令牌的确认文案。
     /// </summary>
     internal static string GetDeleteConfirmContent() =>
-        $"{Strings.LocalAuth_DeleteAuthTip2}{Environment.NewLine}{Environment.NewLine}若云端副本删除失败，{LocalOnlyDeleteTip}。";
+        $"{Strings.LocalAuth_DeleteAuthTip2}{Environment.NewLine}{Environment.NewLine}{Strings.LocalAuth_IfCloudDeleteFails}{LocalOnlyDeleteTip}";
 
     /// <summary>
     /// 云端副本删除失败时的提示。
     /// </summary>
     internal static string GetCloudDeleteFailedMessage() =>
-        $"{Strings.Error_DelCloudData}，{LocalOnlyDeleteTip}。";
+        $"{Strings.Error_DelCloudData}: {LocalOnlyDeleteTip}";
 
     /// <summary>
     /// 本地删除完成后是否提示「本地令牌数据删除成功」。

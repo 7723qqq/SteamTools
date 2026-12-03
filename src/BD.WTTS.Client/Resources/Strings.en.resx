@@ -6920,4 +6920,14 @@ Farming games: {3}</value>
   <data name="LogConsole_CommandHint" xml:space="preserve"><value>Enter a command, or type / for suggestions</value></data>
   <data name="Settings_Storage_AppFolder" xml:space="preserve"><value>Application folder</value></data>
   <data name="Settings_Storage_OpenFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="LocalAuth_NoSearchResult" xml:space="preserve"><value>No search results</value></data>
+  <data name="LocalAuth_CloudCopyRemains" xml:space="preserve"><value>only the local token will be deleted; the cloud copy will remain.</value></data>
+  <data name="LocalAuth_IfCloudDeleteFails" xml:space="preserve"><value>If deleting the cloud copy fails, </value></data>
+  <data name="LocalAuth_ImportFailedLines" xml:space="preserve"><value>Import failed. Check that the data on line {0} is correct.</value></data>
+  <data name="CommunityFix_IcuTestFail" xml:space="preserve"><value>Network acceleration failed because the system ICU component is broken. Install the latest Windows updates, or switch to NLS, then restart the application and try again.</value></data>
+  <data name="CommunityFix_DeserializeSettingsFail" xml:space="preserve"><value>Failed to read the acceleration settings. Restart the application and try again.</value></data>
+  <data name="CommunityFix_StartProxyUnhandledException" xml:space="preserve"><value>An unhandled error occurred while starting network acceleration. Restart the application and try again.</value></data>
+  <data name="CommunityFix_ServerProxyTokenFailed" xml:space="preserve"><value>Failed to obtain the server-side acceleration token. Check your network connection and try again.</value></data>
+  <data name="RememberChooseResetSuccess" xml:space="preserve"><value>All "No more reminders" choices have been reset. You will be asked again.</value></data>
+  <data name="UserChange_DeleteUserDataIrreversible" xml:space="preserve"><value>If you check the option below, the local Steam cache data it deletes cannot be recovered.</value></data>
 </root>

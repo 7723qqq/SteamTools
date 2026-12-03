@@ -353,9 +353,9 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
         // 与 Basic 平台一致只确认一次：原先的第二个确认框（是否同时删除本地 Steam 缓存数据）点「取消」
         // 仍然会删除账号，这里把「是否同时删除缓存数据」降级为同一个对话框里的复选框（默认不勾选，
         // 与原先第二个确认框默认取消一致），取消仍然等于什么都不删除。
-        // 复选框文案复用现有资源 Strings.UserChange_DeleteUserDataTip，没有新增任何 Strings.resx 条目；
+        // 复选框文案仍然复用现有资源 Strings.UserChange_DeleteUserDataTip，M40 的行为一字不变；
         // 该文案点名了会被删除的内容（游戏配置文件与创意工坊文件），但没有明说删除不可恢复，
-        // 后续由 M43 补一条正式资源串说明这一点。
+        // FIX43 补一条正式资源串，以独立警告行接进同一个对话框（放在确认正文之前，复选框 Content 不变）。
         var deleteUserData = new CheckBox
         {
             Content = Strings.UserChange_DeleteUserDataTip,
@@ -366,6 +366,12 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
         {
             Children =
             {
+                new TextBlock
+                {
+                    Text = Strings.UserChange_DeleteUserDataIrreversible,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8),
+                },
                 new TextBlock
                 {
                     Text = Strings.UserChange_DeleteUserTip,
