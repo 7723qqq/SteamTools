@@ -1,5 +1,6 @@
 using System.IO.FileFormats;
 using System.Reflection;
+using BD.WTTS.Client.Resources;
 using BD.WTTS.UI.ViewModels;
 using Moq;
 
@@ -22,7 +23,8 @@ namespace BD.WTTS.UnitTest;
 /// </para>
 /// <list type="bullet">
 /// <item>失败：让 <c>IHttpPlatformHelperService</c> 解析失败，下载在第一个请求之前就抛异常，
-/// 任务仍须正常完成（调用方才能关闭对话框）并弹出错误提示，且提示里不含堆栈。</item>
+/// 任务仍须正常完成（调用方才能关闭对话框）并弹出错误提示；提示首行必须是本地化的
+/// 「ASF 文件下载异常」，且不含堆栈。</item>
 /// <item>取消：传入已取消的令牌，任务正常完成且不弹任何错误提示。</item>
 /// <item>重试：失败后再次调用同样正常结束并再次提示。</item>
 /// <item>对话框：下载结束后必须把关闭动作派发到主线程，且关闭流程本身不抛异常。</item>
@@ -32,7 +34,14 @@ namespace BD.WTTS.UnitTest;
 /// <c>AvaloniaWindowManagerImpl.GetWindowTopLevel()</c>（测试进程里没有 <c>App.Instance</c>），
 /// 所以这里只验证「关闭动作被派发到主线程并执行」，对话框本身的构造与宿主交互仍由
 /// <see cref="UX25SourceRegressionTest"/> 的源码守卫锁定。
-/// 解压重试（<c>overwriteFiles: true</c>）需要一次真实下载才能走到，同样由源码守卫锁定。
+/// </para>
+/// <para>
+/// 「可重试」这一项只覆盖了「发包前失败后可以再调一次」，**没有**触及 M25 用
+/// <c>overwriteFiles: true</c> 修掉的「取消或失败后重新下载会因残留解压文件抛 IOException」：
+/// 根因是 <c>sharedGitHubHttpClient</c> 是 <c>static readonly HttpClient</c>、没有可注入接缝，
+/// 不改生产代码就写不出行为测试（按裁决不为测试给生产代码加接缝）。该子项仍由
+/// <see cref="UX25SourceRegressionTest.AsfDownloadReturnsTaskAndSeparatesCancellationFromFailure"/>
+/// 的 <c>Does.Contain("overwriteFiles: true")</c> 源码守卫锁定。
 /// </para>
 /// </remarks>
 [NonParallelizable]
@@ -145,7 +154,7 @@ public sealed class UX25AsfDownloadDialogTest
 
     /// <summary>
     /// 失败时任务仍须正常完成（不是 Faulted / Canceled），调用方才能 <c>await</c> 到结束并关闭对话框；
-    /// 同时要有错误提示，且提示里不含堆栈帧
+    /// 同时要有错误提示——首行必须是本地化的「ASF 文件下载异常」——且提示里不含堆栈帧
     /// </summary>
     [Test]
     public async Task AFailedDownloadStillCompletesAndReportsTheErrorWithoutTheStackTrace()
@@ -166,8 +175,12 @@ public sealed class UX25AsfDownloadDialogTest
         Assert.Multiple(() =>
         {
             Assert.That(icon, Is.EqualTo(ToastIcon.Error));
-            Assert.That(text, Does.Contain(nameof(ASFService.DownloadASFAsync)), "提示应带上出错的方法名");
-            Assert.That(text, Does.Contain(nameof(IHttpPlatformHelperService)), "提示应保留用户可读的异常消息");
+            Assert.That(text, Does.Contain(Strings.L10nAsf_Text098),
+                "提示首行必须是本地化的「ASF 文件下载异常」；资源串曾被绑到 tag 形参，用户只能看到 \"DownloadASFAsync Error\"");
+            // 这里注入的异常是 DI 解析失败的内部消息，不是用户可读文案；这条断言只证明
+            // GetAllMessageCore 仍会在本地化首行之后追加各级 Exception.Message
+            Assert.That(text, Does.Contain(nameof(IHttpPlatformHelperService)),
+                "本地化首行之后仍应追加异常消息链");
             Assert.That(text, Does.Not.Match(@"(?m)^\s*at\s+\S"), "提示不应把堆栈帧弹给用户");
             Assert.That(text, Does.Not.Contain("--- End of"), "提示不应带堆栈分隔行");
         });
