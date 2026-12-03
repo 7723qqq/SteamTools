@@ -1,3 +1,7 @@
 <Project>
   <Import Project="..\ref\DirectoryPackages\Directory.Packages.props" />
+  <ItemGroup>
+    <!-- BD.WTTS.Client.Tools.Publish 的签名校验改用官方程序集，不再内嵌上游源码 -->
+    <PackageVersion Include="System.Management.Automation" Version="7.2.4" />
+  </ItemGroup>
 </Project>

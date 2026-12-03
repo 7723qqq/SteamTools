@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography.X509Certificates;
 
 namespace BD.WTTS.Client.Tools.Publish.Helpers;
@@ -483,10 +484,138 @@ sign /a /fd SHA256 /f "{pfxFilePath}"{(string.IsNullOrEmpty(pwdS) ? null : $" /p
         //runspace.Close();
         //var signature = results[0].BaseObject as Signature;
         // https://github.com/PowerShell/PowerShell/blob/v7.2.4/src/Microsoft.PowerShell.Security/security/SignatureCommands.cs#L269-L282
-        var signature = SignatureHelper.GetSignature(filePath, null);
+        var signature = GetSignature(filePath);
         var r = signature != null &&
             signature.SignerCertificate != null &&
             (signature.Status != SignatureStatus.NotSigned);
         return r;
+    }
+
+    /// <summary>
+    /// 上游 <c>SignatureHelper</c> 在官方 <c>System.Management.Automation</c> 程序集里是 internal，
+    /// 只能反射调用同一份 v7.2.4 实现，本工程不再内嵌上游源码
+    /// </summary>
+    /// <param name="filePath"></param>
+    /// <returns></returns>
+    internal static Signature? GetSignature(string filePath)
+    {
+        var assemblyDirectory = SmaAssemblyDirectory;
+        if (assemblyDirectory is null)
+        {
+            // single-file / NativeAOT 宿主下 Assembly.Location 为 ""，上游 Utils.DefaultPowerShellAppBase 用的是同一个
+            // 表达式（Path.GetDirectoryName(typeof(PSObject).Assembly.Location)），同样得到 null；上游在
+            // GetSignatureFromCatalog 里只要 CatalogApiAvailable 还没定就无条件先算
+            // Path.Combine(Utils.DefaultPowerShellAppBase, …)，会在任何 FileNotFoundException 之前抛
+            // ArgumentNullException，下面的 catch 根本不会被求值。
+            // 所以目录不可得时先按换包前的目标把 Signature.CatalogApiAvailable 预置好，上游就会跳过整段探测。
+            // 该宿主模式下的探测语义仍需产品决策。
+            EnsureCatalogApiAvailable();
+        }
+
+        try
+        {
+            return InvokeGetSignature(filePath);
+        }
+        catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex, assemblyDirectory))
+        {
+            // 上游把 SMA.dll 所在目录当作 PowerShell 应用基目录，探测的是 <SMA.dll 目录>\Modules\PSDiagnostics\PSDiagnostics.psm1；
+            // 换成官方包之前，内嵌副本把同一个探测目标改成了 %SystemDirectory%\WindowsPowerShell\v1.0。
+            // 这里按换包前的目标重做同一次探测，让 Signature.CatalogApiAvailable 得到与换包前相同的值，再重试。
+            EnsureCatalogApiAvailable();
+            return InvokeGetSignature(filePath);
+        }
+    }
+
+    const string ProductFileRelativePath = "Modules\\PSDiagnostics\\PSDiagnostics.psm1";
+
+    static readonly MethodInfo s_getSignature = GetSignatureHelperMethod("GetSignature", typeof(string), typeof(string));
+
+    static readonly MethodInfo s_getSignatureFromCatalog = GetSignatureHelperMethod("GetSignatureFromCatalog", typeof(string));
+
+    static readonly FieldInfo s_catalogApiAvailable = typeof(Signature).GetField("CatalogApiAvailable", BindingFlags.Static | BindingFlags.NonPublic)
+        ?? throw new MissingFieldException(typeof(Signature).FullName, "CatalogApiAvailable");
+
+    /// <summary>
+    /// SMA 程序集所在目录；single-file / NativeAOT 宿主下 <c>Assembly.Location</c> 为 ""，
+    /// <c>Path.GetDirectoryName("")</c> 返回 null，这里直接返回 null，不再往下算
+    /// </summary>
+    static string? SmaAssemblyDirectory
+    {
+        get
+        {
+            var location = typeof(Signature).Assembly.Location;
+            return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
+        }
+    }
+
+    /// <summary>
+    /// 异常是否来自上游对"产品文件"的探测；<c>SecuritySupport.CheckIfFileExists</c> 用的是
+    /// <c>new FileNotFoundException(path)</c>（消息构造函数），此时 <c>FileName</c> 为 null、路径在 <c>Message</c> 里。
+    /// <para>
+    /// 这个谓词在 <c>catch … when</c> 的过滤器里求值：过滤器抛出的异常会被丢弃、过滤器按 false 处理，
+    /// 所以任何输入都不得抛异常——目录不可得时直接返回 false，绝不能再调用 <c>Path.Combine</c>。
+    /// 目录不可得的宿主（single-file / NativeAOT）由 <see cref="GetSignature"/> 在调用上游之前预置
+    /// <c>Signature.CatalogApiAvailable</c> 来处理，上游不会再走到探测行。
+    /// </para>
+    /// </summary>
+    /// <param name="ex">上游抛出的异常</param>
+    /// <param name="assemblyDirectory">SMA 程序集所在目录；single-file / NativeAOT 宿主下为 null</param>
+    static bool IsOfficialProductFileProbe(FileNotFoundException ex, string? assemblyDirectory)
+    {
+        var path = ex.FileName ?? ex.Message;
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(assemblyDirectory))
+            return false;
+        return string.Equals(path, Path.Combine(assemblyDirectory, ProductFileRelativePath), StringComparison.OrdinalIgnoreCase);
+    }
+
+    static MethodInfo GetSignatureHelperMethod(string name, params Type[] parameterTypes)
+    {
+        var type = typeof(Signature).Assembly.GetType("System.Management.Automation.SignatureHelper", throwOnError: true)!;
+        return type.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, binder: null, types: parameterTypes, modifiers: null)
+            ?? throw new MissingMethodException(type.FullName, name);
+    }
+
+    static Signature? InvokeGetSignature(string filePath) =>
+        (Signature?)Invoke(s_getSignature, filePath, null);
+
+    static object? Invoke(MethodInfo method, params object?[] args)
+    {
+        try
+        {
+            return method.Invoke(null, args);
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException != null)
+        {
+            // 反射调用会多包一层，保持与直接调用相同的异常类型
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 按换包之前的探测目标（Windows PowerShell 的 PSDiagnostics.psm1）算出 <c>Signature.CatalogApiAvailable</c>，
+    /// 与上游 <c>GetSignatureFromCatalog</c> 里的探测逻辑等价；已经算过则不重复探测
+    /// </summary>
+    static void EnsureCatalogApiAvailable()
+    {
+        if (s_catalogApiAvailable.GetValue(null) is not null)
+            return;
+
+        var appBase = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? Path.Combine(Environment.SystemDirectory, "SysWOW64", "WindowsPowerShell", "v1.0")
+            : Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0");
+        var productFile = Path.Combine(appBase, ProductFileRelativePath);
+        Signature? productFileSignature;
+        // 探测期间先让上游认为目录 API 可用，避免它再去探测 <SMA.dll 目录> 下的同名文件
+        s_catalogApiAvailable.SetValue(null, true);
+        try
+        {
+            productFileSignature = (Signature?)Invoke(s_getSignatureFromCatalog, productFile);
+        }
+        finally
+        {
+            s_catalogApiAvailable.SetValue(null, null);
+        }
+        s_catalogApiAvailable.SetValue(null, productFileSignature != null && productFileSignature.Status == SignatureStatus.Valid);
     }
 }
