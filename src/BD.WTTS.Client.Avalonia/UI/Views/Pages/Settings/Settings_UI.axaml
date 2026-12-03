@@ -451,6 +451,17 @@
             </spp:OptionsDisplayItem.Content>
         </spp:OptionsDisplayItem>
 
+        <spp:OptionsDisplayItem
+            Header="{x:Static spp:Strings.RememberChooseNotToAskAgain}"
+            Navigates="False">
+            <spp:OptionsDisplayItem.Icon>
+                <ui:FAFontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE7E7;" />
+            </spp:OptionsDisplayItem.Icon>
+            <spp:OptionsDisplayItem.ActionButton>
+                <Button Click="ResetMessageBoxDontPrompts_Click" Content="{x:Static spp:Strings.ResetAll}" />
+            </spp:OptionsDisplayItem.ActionButton>
+        </spp:OptionsDisplayItem>
+
         <ui:FASettingsExpander Description="{x:Static spp:Strings.L10nApp_MenuOrderDescription}" Header="{x:Static spp:Strings.L10nApp_MenuOrder}">
             <ui:FASettingsExpander.IconSource>
                 <ui:FAFontIconSource FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="{StaticResource Sort}" />

@@ -111,6 +111,49 @@ public static partial class MessageBox
     static readonly IMessageBoxService? mbcs = IMessageBoxService.Instance;
     public const Button OKCancel = Button.OKCancel;
 
+    /// <summary>
+    /// 允许被"不再提醒"记住的确认类型白名单，默认拒绝（当前为空）。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 只有显式列入白名单的类型才会渲染"不再提醒"复选框、写入 <see cref="UISettings.MessageBoxDontPrompts"/>
+    /// 并在下次直接返回 <see cref="Result.OK"/>；其余类型每次都询问，即使设置里已经存在该值
+    /// （用户手工改设置文件或旧版本遗留）也不会被跳过。
+    /// </para>
+    /// <para>
+    /// 现存的两个调用点都不在白名单里：<see cref="DontPromptType.ResetHostsFile"/> 会清空整个 hosts 文件且没有备份
+    /// （不可逆数据丢失），<see cref="DontPromptType.UnLockAchievement"/> 是风险告知而非普通确认（后果在应用之外、无法撤销）。
+    /// 放开任何一项前必须先确认它背后不是不可逆操作或风险告知。
+    /// </para>
+    /// </remarks>
+    internal static readonly HashSet<DontPromptType> rememberChooseAllowList = new();
+
+    /// <summary>
+    /// 该确认类型是否允许被"不再提醒"记住
+    /// </summary>
+    internal static bool IsRememberChooseAllowed(DontPromptType key) => rememberChooseAllowList.Contains(key);
+
+    /// <summary>
+    /// 是否跳过弹窗直接返回确认结果：仅当该类型允许被记住且用户已经记住
+    /// </summary>
+    internal static bool ShouldSkipPrompt(DontPromptType key)
+        => IsRememberChooseAllowed(key) && UISettings.MessageBoxDontPrompts.Contains(key);
+
+    /// <summary>
+    /// 记住用户勾选的"不再提醒"：不在白名单里的类型一律不写入
+    /// </summary>
+    internal static void RememberChoice(DontPromptType key)
+    {
+        if (!IsRememberChooseAllowed(key) || UISettings.MessageBoxDontPrompts.Contains(key))
+            return;
+        UISettings.MessageBoxDontPrompts.Add(key);
+    }
+
+    /// <summary>
+    /// 撤销入口：清空所有已记住的"不再提醒"，之后每次都会重新询问
+    /// </summary>
+    public static void ClearRememberChoose() => UISettings.MessageBoxDontPrompts.Clear();
+
     /// <inheritdoc cref="IMessageBoxService.ShowAsync(string, string, Button, Image)"/>
     public static async Task<Result> ShowAsync(
         string messageBoxText, string caption = default_caption, Button button = default_button, Image icon = default, DontPromptType rememberChooseKey = default)
@@ -124,13 +167,14 @@ public static partial class MessageBox
 
         if (mbcs != null)
         {
+            // 自定义实现服务不提供"不再提醒"复选框，记住选择只在内置对话框里生效
             return await mbcs.ShowAsync(text, caption, button, icon);
         }
 
-        var isDoNotShow = rememberChooseKey != DontPromptType.Undefined;
+        // 不在白名单里的类型（包括 Undefined）一律每次都询问
+        var isRememberChooseAllowed = IsRememberChooseAllowed(rememberChooseKey);
 
-        if (isDoNotShow &&
-            UISettings.MessageBoxDontPrompts.Contains(rememberChooseKey))
+        if (ShouldSkipPrompt(rememberChooseKey))
         {
             return Result.OK;
         }
@@ -147,16 +191,19 @@ public static partial class MessageBox
         {
             Content = text,
             IsCancelcBtn = button == OKCancel,
-            IsShowRememberChoose = isDoNotShow,
+            IsShowRememberChoose = isRememberChooseAllowed,
         };
         viewModel.SetIcon(icon);
 
         var r = await IWindowManager.Instance.ShowTaskDialogAsync(
-            viewModel, caption, isDialog: false, isCancelButton: viewModel.IsCancelcBtn);
+            viewModel, caption, isDialog: false,
+            isRememberChooseFooter: viewModel.IsShowRememberChoose,
+            isCancelButton: viewModel.IsCancelcBtn);
 
-        if (r && viewModel.RememberChoose && isDoNotShow)
+        // 只有确认（OK）且用户勾选了"不再提醒"才记住；取消时什么都不写
+        if (r && viewModel.RememberChoose)
         {
-            UISettings.MessageBoxDontPrompts.Add(rememberChooseKey);
+            RememberChoice(rememberChooseKey);
         }
 
         return r ? Result.OK : Result.Cancel;
