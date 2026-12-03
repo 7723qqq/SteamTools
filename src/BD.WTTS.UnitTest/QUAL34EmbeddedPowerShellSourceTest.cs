@@ -184,4 +184,85 @@ public sealed class QUAL34EmbeddedPowerShellSourceTest
                 "M27 的指纹查找被回退");
         });
     }
+
+    /// <summary>
+    /// 第 2 轮 P2-1：<c>Assembly.Location</c> 为 ""（single-file / NativeAOT 宿主）时
+    /// <c>Path.GetDirectoryName("")</c> 返回 null，<c>Path.Combine(null, …)</c> 抛 <c>ArgumentNullException</c>。
+    /// 这个表达式在 <c>catch … when</c> 的过滤器里求值，抛出的异常会被丢弃、过滤器按 false 处理，
+    /// 补偿会被静默关闭——未签名文件会抛 <c>FileNotFoundException</c> 而不是返回 <c>NotSigned</c>。
+    /// </summary>
+    [Test]
+    public void EmptyAssemblyLocationWouldThrowInsideTheCatchFilter()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(Path.GetDirectoryName(string.Empty), Is.Null,
+                "Path.GetDirectoryName(\"\") 应返回 null");
+            Assert.Throws<ArgumentNullException>(
+                () => Path.Combine(null!, @"Modules\\PSDiagnostics\\PSDiagnostics.psm1"),
+                "Path.Combine(null, …) 应抛 ArgumentNullException");
+        });
+
+        var handlerRan = false;
+        var fellThrough = false;
+        try
+        {
+            throw new InvalidOperationException("上游产品文件探测失败");
+        }
+        catch (InvalidOperationException) when (ThrowInsideFilter())
+        {
+            handlerRan = true;
+        }
+        catch (InvalidOperationException)
+        {
+            fellThrough = true;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(handlerRan, Is.False, "过滤器抛异常时补偿处理块不应执行（补偿被静默关闭）");
+            Assert.That(fellThrough, Is.True, "过滤器抛异常时原异常应继续向上传播");
+        });
+    }
+
+    static bool ThrowInsideFilter() => throw new ArgumentNullException("模拟 Path.Combine(null, …)");
+
+    /// <summary>
+    /// 第 2 轮 P2-1：谓词必须先判空目录、绝不在过滤器里调用 <c>Path.Combine(null, …)</c>；
+    /// 目录为空时退化为按产品文件相对路径做后缀匹配，保证补偿仍然生效。
+    /// 目录可用时仍是完整路径相等（今天可达的行为一字不变）。
+    /// </summary>
+    [Test]
+    public void ProductFileProbePredicateNeverThrowsAndKeepsTheCompensation()
+    {
+        var source = ReadSource(MsixHelper);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(source, Does.Contain("static bool IsOfficialProductFileProbe(FileNotFoundException ex, string? assemblyDirectory)"),
+                "谓词没有把程序集目录作为参数");
+            Assert.That(source, Does.Contain("catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex, SmaAssemblyDirectory))"),
+                "过滤器没有传程序集目录");
+            Assert.That(source, Does.Contain("string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location)"),
+                "取目录时没有先判空 Location");
+            Assert.That(source, Does.Contain("path.EndsWith(ProductFileRelativePath, StringComparison.OrdinalIgnoreCase)"),
+                "目录为空时没有退化为后缀匹配");
+            Assert.That(source, Does.Not.Contain("OfficialProductFilePath"),
+                "仍在过滤器里求值会在空目录时抛异常的 Path.Combine 表达式");
+            Assert.That(source, Does.Contain("single-file"),
+                "注释里没有写明 single-file / NativeAOT 宿主");
+            Assert.That(source, Does.Contain("NativeAOT"),
+                "注释里没有写明 single-file / NativeAOT 宿主");
+        });
+
+        var predicateIndex = source.IndexOf("static bool IsOfficialProductFileProbe(", StringComparison.Ordinal);
+        var emptyGuardIndex = predicateIndex < 0
+            ? -1
+            : source.IndexOf("string.IsNullOrEmpty(assemblyDirectory)", predicateIndex, StringComparison.Ordinal);
+        var combineIndex = emptyGuardIndex < 0
+            ? -1
+            : source.IndexOf("Path.Combine(assemblyDirectory, ProductFileRelativePath)", emptyGuardIndex, StringComparison.Ordinal);
+        Assert.That(emptyGuardIndex, Is.GreaterThan(predicateIndex), "谓词没有先判空目录");
+        Assert.That(combineIndex, Is.GreaterThan(emptyGuardIndex), "Path.Combine 没有放在判空之后");
+    }
 }

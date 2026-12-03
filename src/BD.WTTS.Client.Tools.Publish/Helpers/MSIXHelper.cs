@@ -503,7 +503,7 @@ sign /a /fd SHA256 /f "{pfxFilePath}"{(string.IsNullOrEmpty(pwdS) ? null : $" /p
         {
             return InvokeGetSignature(filePath);
         }
-        catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex))
+        catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex, SmaAssemblyDirectory))
         {
             // 上游把 SMA.dll 所在目录当作 PowerShell 应用基目录，探测的是 <SMA.dll 目录>\Modules\PSDiagnostics\PSDiagnostics.psm1；
             // 换成官方包之前，内嵌副本把同一个探测目标改成了 %SystemDirectory%\WindowsPowerShell\v1.0。
@@ -523,18 +523,42 @@ sign /a /fd SHA256 /f "{pfxFilePath}"{(string.IsNullOrEmpty(pwdS) ? null : $" /p
         ?? throw new MissingFieldException(typeof(Signature).FullName, "CatalogApiAvailable");
 
     /// <summary>
-    /// 上游探测的"产品文件"路径，与 <c>Utils.DefaultPowerShellAppBase</c> 的算法保持一致
+    /// SMA 程序集所在目录；single-file / NativeAOT 宿主下 <c>Assembly.Location</c> 为 ""，
+    /// <c>Path.GetDirectoryName("")</c> 返回 null，这里直接返回 null，不再往下算
     /// </summary>
-    static string OfficialProductFilePath => Path.Combine(
-        Path.GetDirectoryName(typeof(Signature).Assembly.Location)!,
-        ProductFileRelativePath);
+    static string? SmaAssemblyDirectory
+    {
+        get
+        {
+            var location = typeof(Signature).Assembly.Location;
+            return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
+        }
+    }
 
     /// <summary>
     /// 异常是否来自上游对"产品文件"的探测；<c>SecuritySupport.CheckIfFileExists</c> 用的是
-    /// <c>new FileNotFoundException(path)</c>（消息构造函数），此时 <c>FileName</c> 为 null、路径在 <c>Message</c> 里
+    /// <c>new FileNotFoundException(path)</c>（消息构造函数），此时 <c>FileName</c> 为 null、路径在 <c>Message</c> 里。
+    /// <para>
+    /// 这个谓词在 <c>catch … when</c> 的过滤器里求值：过滤器抛出的异常会被丢弃、过滤器按 false 处理，
+    /// 补偿会被静默关闭，所以任何输入都不得抛异常——目录为空时绝不能再调用 <c>Path.Combine</c>。
+    /// </para>
     /// </summary>
-    static bool IsOfficialProductFileProbe(FileNotFoundException ex) =>
-        string.Equals(ex.FileName ?? ex.Message, OfficialProductFilePath, StringComparison.OrdinalIgnoreCase);
+    /// <param name="ex">上游抛出的异常</param>
+    /// <param name="assemblyDirectory">SMA 程序集所在目录；single-file / NativeAOT 宿主下为 null</param>
+    static bool IsOfficialProductFileProbe(FileNotFoundException ex, string? assemblyDirectory)
+    {
+        var path = ex.FileName ?? ex.Message;
+        if (string.IsNullOrEmpty(path))
+            return false;
+        if (string.IsNullOrEmpty(assemblyDirectory))
+        {
+            // single-file / NativeAOT 宿主下拿不到目录；上游探测失败抛出的路径必然以产品文件相对路径结尾，
+            // 退化为后缀匹配，保证补偿仍然生效而不是被静默关闭。
+            // 这类宿主下的探测语义仍需产品决策，本轮只保证不抛异常且不放弃补偿。
+            return path.EndsWith(ProductFileRelativePath, StringComparison.OrdinalIgnoreCase);
+        }
+        return string.Equals(path, Path.Combine(assemblyDirectory, ProductFileRelativePath), StringComparison.OrdinalIgnoreCase);
+    }
 
     static MethodInfo GetSignatureHelperMethod(string name, params Type[] parameterTypes)
     {
