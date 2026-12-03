@@ -151,30 +151,123 @@ public sealed class FIX41VulnerableTransitiveDependencyTest
     }
 
     /// <summary>
+    /// 匹配「打开全仓传递固定」的两种写法（配合 <see cref="RegexOptions.IgnoreCase"/>，MSBuild 属性名与取值都不区分大小写）：
+    /// <list type="bullet">
+    /// <item>属性写法 <c>CentralPackageTransitivePinningEnabled = "true"</c>（等号两侧允许空白）</item>
+    /// <item>元素写法 <c>&lt;CentralPackageTransitivePinningEnabled Condition="…"&gt;true&lt;/…&gt;</c>（属性名后允许跟 Condition 等属性）</item>
+    /// </list>
+    /// 元素写法的属性区用 <c>[^&lt;]*?</c>：不能跨过 <c>&lt;</c>，所以匹配被限制在同一个开始标签加其后到下一个
+    /// <c>&lt;</c> 之间的文本里，不会跨元素误报；同时又允许条件里出现裸 <c>&gt;</c>（如
+    /// <c>Condition="'$(X)' &gt; '1'"</c>）。<c>(?&lt;!/)</c> 排除结束标签 <c>&lt;/CentralPackageTransitivePinningEnabled&gt;</c>。
+    /// </summary>
+    const string TransitivePinningEnabledPattern =
+        @"(?<!/)CentralPackageTransitivePinningEnabled(?:\s*=\s*[""']|\s[^<]*?>|\s*>)\s*true";
+
+    /// <summary>
+    /// 扫描前先剥掉 XML 注释：MSBuild 文件里注释很常见，注释里写出「打开传递固定」的样子并不等于真的打开
+    /// </summary>
+    static string StripXmlComments(string text) =>
+        Regex.Replace(text, @"<!--.*?-->", string.Empty, RegexOptions.Singleline);
+
+    static bool EnablesTransitivePinning(string text) =>
+        Regex.IsMatch(StripXmlComments(text), TransitivePinningEnabledPattern, RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// 正则必须命中的写法（第 1 轮审查实测的 9 个变体，含当时漏掉的 3 个：等号两侧带空格、等号后带空格、带 Condition 的元素写法）
+    /// </summary>
+    static readonly string[] TransitivePinningMustMatch =
+    [
+        @"CentralPackageTransitivePinningEnabled=""true""",
+        @"CentralPackageTransitivePinningEnabled='true'",
+        @"<CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled>True</CentralPackageTransitivePinningEnabled>",
+        @"CentralPackageTransitivePinningEnabled = ""true""",
+        @"CentralPackageTransitivePinningEnabled= ""true""",
+        @"CentralPackageTransitivePinningEnabled = 'true'",
+        @"<CentralPackageTransitivePinningEnabled Condition=""'$(X)'=='true'"">true</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled Condition=""'$(X)'=='true'"">True</CentralPackageTransitivePinningEnabled>",
+        "<CentralPackageTransitivePinningEnabled>\n  true\n</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled Condition=""'$(X)' > '1'"">true</CentralPackageTransitivePinningEnabled>",
+    ];
+
+    /// <summary>
+    /// 正则不得误报的写法：关闭、变量取值、只在注释里提到（含把打开的写法写在注释里）、结束标签
+    /// </summary>
+    static readonly string[] TransitivePinningMustNotMatch =
+    [
+        @"<CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled>$(SomeVar)</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled Condition=""'$(X)'=='true'"">false</CentralPackageTransitivePinningEnabled>",
+        @"<CentralPackageTransitivePinningEnabled Condition=""'$(X)' > '1'"">false</CentralPackageTransitivePinningEnabled>",
+        @"<!-- 不开 CentralPackageTransitivePinningEnabled -->",
+        @"<!-- 不要写 CentralPackageTransitivePinningEnabled = ""true"" -->",
+        @"<!-- <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled> -->",
+        "（不开 CentralPackageTransitivePinningEnabled）。",
+        @"</CentralPackageTransitivePinningEnabled>true",
+    ];
+
+    /// <summary>
     /// 修复不能靠打开全仓传递固定来实现：那会把每个工程里带中央版本的传递依赖全部钉住，
-    /// 改动整个解决方案的包图
+    /// 改动整个解决方案的包图。
+    /// <para>
+    /// 扫描范围是 <c>src</c> 下全部 props / targets / csproj（跳过 bin / obj），外加仓库根的
+    /// <c>Directory.Build.props</c> / <c>Directory.Build.targets</c> 与 <c>src/Directory.Packages.props</c>
+    /// 直接 Import 的上游 <c>ref/DirectoryPackages/Directory.Packages.props</c>——后者正是打开全仓传递固定
+    /// 最自然的位置（src 侧直接 Import 它）。<c>ref/</c> 只读，这里只扫描、不修改。
+    /// </para>
     /// </summary>
     [Test]
     public void TheFixDoesNotEnableRepositoryWideTransitivePinning()
     {
-        var src = Path.Combine(RepoRoot(), "src");
-        var offenders = Directory
-            .EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
+        var root = RepoRoot();
+        var extraScope = new[]
+        {
+            Path.Combine(root, "Directory.Build.props"),
+            Path.Combine(root, "Directory.Build.targets"),
+            Path.Combine(root, Path.Combine(UpstreamPackagesProps)),
+        };
+
+        var candidates = Directory
+            .EnumerateFiles(Path.Combine(root, "src"), "*.*", SearchOption.AllDirectories)
             .Where(x => !IsBuildOutput(x))
             .Where(x => x.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
                 || x.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)
                 || x.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            .Where(x => Regex.IsMatch(
-                File.ReadAllText(x),
-                // 属性写法 CentralPackageTransitivePinningEnabled="true" 与元素写法
-                // <CentralPackageTransitivePinningEnabled>true</…> 都要能命中
-                @"CentralPackageTransitivePinningEnabled\s*(?:=""|='|>)\s*true",
-                RegexOptions.IgnoreCase))
-            .Select(x => Path.GetRelativePath(RepoRoot(), x))
+            .Concat(extraScope)
+            .Where(File.Exists)
+            .ToArray();
+
+        var offenders = candidates
+            .Where(x => EnablesTransitivePinning(File.ReadAllText(x)))
+            .Select(x => Path.GetRelativePath(root, x))
             .ToArray();
 
         Assert.That(offenders, Is.Empty,
             "src 下打开了 CentralPackageTransitivePinningEnabled，会改动所有工程的包图");
+
+        Assert.Multiple(() =>
+        {
+            // 扫描范围本身要有牙齿：仓库根与上游清单必须在候选集合里。
+            // 仓库根 Directory.Build.props 今天不存在，会被 File.Exists 过滤掉，所以这里断言的是候选列表而不是扫描结果
+            Assert.That(extraScope, Does.Contain(Path.Combine(root, "Directory.Build.props")),
+                "仓库根 Directory.Build.props 不在扫描范围内");
+            Assert.That(candidates, Does.Contain(Path.Combine(root, "Directory.Build.targets")),
+                "仓库根 Directory.Build.targets 不在扫描范围内");
+            Assert.That(candidates, Does.Contain(Path.Combine(root, Path.Combine(UpstreamPackagesProps))),
+                "上游 ref/DirectoryPackages/Directory.Packages.props 不在扫描范围内");
+
+            // 正则自检：审查实测的写法（含第 1 轮漏掉的 3 个）必须命中，正常文件里的写法不得误报
+            foreach (var text in TransitivePinningMustMatch)
+            {
+                Assert.That(EnablesTransitivePinning(text), Is.True,
+                    $"没有命中：{text}");
+            }
+            foreach (var text in TransitivePinningMustNotMatch)
+            {
+                Assert.That(EnablesTransitivePinning(text), Is.False,
+                    $"误报：{text}");
+            }
+        });
     }
 
     /// <summary>
