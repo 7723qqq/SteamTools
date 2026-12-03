@@ -159,7 +159,14 @@ Windows Registry Editor Version 5.00
                 {
                     var platformService = await IPlatformService.IPCRoot.Instance;
                     var r = platformService.KillProcesses(processNames);
-                    return r ?? false;
+                    if (r != true)
+                    {
+                        // 结束进程失败：M22 已在 SteamPlatformSwitcher 层给出用户可见提示，
+                        // 这里只补日志，不重复弹提示；返回值与原来一致（null 与 false 都算失败）
+                        logger.LogError("KillSteamProcess fail, IPC KillProcesses returned {Result}.", r == null ? "null" : "false");
+                        return false;
+                    }
+                    return true;
                 }
             }
             catch (Exception e)

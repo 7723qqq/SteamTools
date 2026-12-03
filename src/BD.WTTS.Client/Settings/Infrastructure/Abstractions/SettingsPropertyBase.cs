@@ -41,13 +41,6 @@ public abstract class SettingsPropertyBase
     protected internal static bool CanOnChange<TSettings>(TSettings settings, string propertyName) where TSettings : new()
     {
         var settingsType = typeof(TSettings);
-#if DEBUG
-        switch (propertyName)
-        {
-            case "WindowSizePositions":
-                break;
-        }
-#endif
         lock (settingsStateLock)
         {
             var key = (settingsType, propertyName);

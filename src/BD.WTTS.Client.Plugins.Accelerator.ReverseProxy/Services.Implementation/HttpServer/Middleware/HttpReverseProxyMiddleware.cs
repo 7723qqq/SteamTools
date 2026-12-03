@@ -289,6 +289,12 @@ Actual value was {actualValue}.
     readonly ConcurrentDictionary<(string Scheme, string Host), string> destinationPrefixCache = new(DestinationPrefixKeyComparer.Instance);
     const int MaxDestinationPrefixCacheEntries = 1024;
 
+    // 缓存条目计数，随每次成功的增删维护。
+    // 不能用 ConcurrentDictionary.Count：它要锁住全部桶再逐个统计（M18 实测 64 / 512 / 4096 条时
+    // 为 2.0 / 8.2 / 16.0 µs），而每次未命中都要做一次上限判断；
+    // 改读这个计数后是纳秒级。
+    int destinationPrefixCacheCount;
+
     sealed class DestinationPrefixKeyComparer : IEqualityComparer<(string Scheme, string Host)>
     {
         public static readonly DestinationPrefixKeyComparer Instance = new();
@@ -322,13 +328,15 @@ Actual value was {actualValue}.
             }
 
             var prefix = string.Concat(scheme, "://", hostValue, "/");
+            // 埋点名字里的 Count 指的是「做上限判断」这一步；判断本身已不再读 ConcurrentDictionary.Count
             Perf36Counters.RecordDestinationPrefixCountCall();
-            if (destinationPrefixCache.Count >= MaxDestinationPrefixCacheEntries)
+            if (Volatile.Read(ref destinationPrefixCacheCount) >= MaxDestinationPrefixCacheEntries)
             {
                 Perf36Counters.RecordDestinationPrefixClear();
-                destinationPrefixCache.Clear();
+                ClearDestinationPrefixCache();
             }
-            destinationPrefixCache.TryAdd(key, prefix);
+            if (destinationPrefixCache.TryAdd(key, prefix))
+                Interlocked.Increment(ref destinationPrefixCacheCount);
             return prefix;
         }
 
@@ -346,6 +354,24 @@ Actual value was {actualValue}.
         if (logger.IsEnabled(LogLevel.Debug))
             logger.LogDebug("{Scheme}://{Host}/ => {Result}", scheme, host, result);
         return result;
+    }
+
+    /// <summary>
+    /// 缓存达到上限时一次清空全部条目
+    /// </summary>
+    /// <remarks>
+    /// 与原先的 <c>destinationPrefixCache.Count &gt;= MaxDestinationPrefixCacheEntries</c> + <c>Clear()</c> 等价：
+    /// 淘汰阈值与「一次清空整批」的语义都不变，只是上限判断改读随增删维护的计数。
+    /// 逐条 <c>TryRemove</c> 并同步递减计数（与 M18 的 <c>TrimCache</c> 同一写法），
+    /// 计数不会因为并发插入而与实际条目数漂移。
+    /// </remarks>
+    void ClearDestinationPrefixCache()
+    {
+        foreach (var pair in destinationPrefixCache)
+        {
+            if (destinationPrefixCache.TryRemove(pair))
+                Interlocked.Decrement(ref destinationPrefixCacheCount);
+        }
     }
 
     const int MaxScriptBufferSize = 4 * 1024 * 1024;
