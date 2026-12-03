@@ -10,11 +10,151 @@ namespace BD.WTTS;
 partial class Startup // 自定义控制台命令参数
 {
 #if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
+    /// <summary>
+    /// 注册所有自定义控制台命令，<b>注册顺序即调用顺序</b>，不得调整
+    /// </summary>
+    /// <param name="rootCommand"></param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void ConfigureCommands(RootCommand rootCommand)
     {
 #if DEBUG
-        // -clt debug -args 730
+        AddDebugCommand(rootCommand);
+#endif
+
+        AddMainCommand(rootCommand);
+
+        AddDevtoolsCommand(rootCommand);
+
+        AddCommonCommand(rootCommand);
+
+        AddSteamUserCommand(rootCommand);
+
+        AddSteamAppCommand(rootCommand);
+
+        AddShowCommand(rootCommand);
+
+        //#if MACOS
+        //        var macOS = new Command("macoscert", "Mac 平台 Root 权限 操作指令");
+        //        macOS.AddOption(new Option<string>("-i", "安装证书 参数为用户名 因为 Root 启动无法获取指定用户名"));
+        //        macOS.AddOption(new Option<string>("-d", "删除证书"));
+        //        macOS.Handler = CommandHandler.Create((string i, string d) =>
+        //        {
+        //            if (string.IsNullOrWhiteSpace(i) || string.IsNullOrWhiteSpace(i))
+        //                return (int)CommandExitCode.HttpStatusBadRequest;
+        //            if (!string.IsNullOrWhiteSpace(i))
+        //            {
+
+        //                return (int)CommandExitCode.HttpStatusBadRequest;
+        //            }
+        //            if (!string.IsNullOrWhiteSpace(d))
+        //            {
+        //                using var rootCert = X509CertificatePackable.CreateX509Certificate2(CertificateConstants.DefaultPfxFilePath, (string?)null, X509KeyStorageFlags.Exportable);
+        //                return MacCatalystPlatformServiceImpl.RemoveCertificate(rootCert);
+        //            }
+        //            return (int)CommandExitCode.HttpStatusBadRequest;
+        //        });
+        //#endif
+
+#if LINUX
+        AddLinuxCommand(rootCommand);
+#endif
+
+        AddProxyCommand(rootCommand);
+
+        AddShutdownCommand(rootCommand);
+
+#if WINDOWS
+        AddSudoCommand(rootCommand);
+#endif
+
+        AddPluginsCommand(rootCommand);
+
+        //        // -clt types
+        //        var types = new Command("types", "显示所有类型")
+        //        {
+        //            Handler = CommandHandler.Create(() =>
+        //            {
+        //                int exitCode = default;
+        //                using var assemblies_stream = new FileStream(Path.Combine(
+        //                    IOPath.CacheDirectory, "assemblies.txt"),
+        //                    FileMode.OpenOrCreate,
+        //                    FileAccess.Write,
+        //                    FileShare.ReadWrite | FileShare.Delete);
+        //                using var types_stream = new FileStream(Path.Combine(
+        //                    IOPath.CacheDirectory, "types.txt"),
+        //                    FileMode.OpenOrCreate,
+        //                    FileAccess.Write,
+        //                    FileShare.ReadWrite | FileShare.Delete);
+        //                try
+        //                {
+        //                    var assemblies_ = AppDomain.CurrentDomain.GetAssemblies();
+        //                    HashSet<Assembly> assemblies = new(assemblies_);
+        //                    AppDomain.CurrentDomain.AssemblyLoad += (_, args) =>
+        //                    {
+        //                        var assembly = args.LoadedAssembly;
+        //                        if (assemblies.Add(assembly))
+        //                        {
+        //                            ShowAssembly(assembly);
+        //                        }
+        //                    };
+        //                    foreach (var assembly in assemblies_)
+        //                    {
+        //                        ShowAssembly(assembly);
+        //                    }
+
+        //                    void ShowAssembly(Assembly assembly)
+        //                    {
+        //                        lock (types_stream)
+        //                        {
+        //                            var assemblyName = assembly.FullName;
+        //                            if (!string.IsNullOrWhiteSpace(assemblyName))
+        //                            {
+        //                                assemblies_stream.Write(Encoding.UTF8.GetBytes(assemblyName));
+        //                                assemblies_stream.Write("\r\n"u8);
+        //                            }
+        //                            var types = assembly.GetTypes();
+        //                            foreach (var type in types)
+        //                            {
+        //                                var fullName = type.FullName;
+        //                                if (!string.IsNullOrWhiteSpace(fullName))
+        //                                {
+        //                                    types_stream.Write(Encoding.UTF8.GetBytes(fullName));
+        //                                    types_stream.Write("\r\n"u8);
+        //                                }
+        //                            }
+        //                        }
+        //                    }
+        //                    return exitCode = (int)CommandExitCode.HttpStatusCodeOk;
+        //                }
+        //                catch (Exception ex)
+        //                {
+        //                    Console.WriteLine(ex);
+        //                    return exitCode = (int)CommandExitCode.HttpStatusCodeInternalServerError;
+        //                }
+        //                finally
+        //                {
+        //                    types_stream.SetLength(types_stream.Position);
+        //                    types_stream.Flush();
+        //                    types_stream.Dispose();
+        //                    assemblies_stream.SetLength(assemblies_stream.Position);
+        //                    assemblies_stream.Flush();
+        //                    assemblies_stream.Dispose();
+        //                    Console.WriteLine($"ExitCode: {exitCode}");
+        //#if DEBUG
+        //                    Console.ReadLine();
+        //#endif
+        //                }
+        //            }),
+        //        };
+        //        rootCommand.Subcommands.Add(types);
+    }
+
+#if DEBUG
+    /// <summary>
+    /// <c>-clt debug -args 730</c>
+    /// </summary>
+    void AddDebugCommand(RootCommand rootCommand)
+    {
         var debug_args = new Option<string>("-args")
         {
             DefaultValueFactory = _ => "",
@@ -38,8 +178,14 @@ partial class Startup // 自定义控制台命令参数
             RunUIApplication();
         });
         rootCommand.Subcommands.Add(debug);
+    }
 #endif
 
+    /// <summary>
+    /// <c>-clt main</c>
+    /// </summary>
+    void AddMainCommand(RootCommand rootCommand)
+    {
         var main = new Command(command_main)
         {
         };
@@ -48,10 +194,13 @@ partial class Startup // 自定义控制台命令参数
             RunUIApplication();
         });
         rootCommand.Subcommands.Add(main);
+    }
 
-        // -clt devtools
-        // -clt devtools -disable_gpu
-        // -clt devtools -use_wgl
+    /// <summary>
+    /// <c>-clt devtools</c> / <c>-clt devtools -disable_gpu</c> / <c>-clt devtools -use_wgl</c>
+    /// </summary>
+    void AddDevtoolsCommand(RootCommand rootCommand)
+    {
         var devtools_disable_gpu = new Option<bool>("-disable_gpu")
         {
             DefaultValueFactory = _ => false,
@@ -98,9 +247,13 @@ partial class Startup // 自定义控制台命令参数
             RunUIApplication();
         });
         rootCommand.Subcommands.Add(devtools);
+    }
 
-        // -clt c -silence
-        // -clt c -steamrun
+    /// <summary>
+    /// <c>-clt c -silence</c> / <c>-clt c -steamrun</c>
+    /// </summary>
+    void AddCommonCommand(RootCommand rootCommand)
+    {
         var common_silence = new Option<bool>("-silence")
         {
             DefaultValueFactory = _ => false,
@@ -129,8 +282,13 @@ partial class Startup // 自定义控制台命令参数
             RunUIApplication();
         });
         rootCommand.Subcommands.Add(common);
+    }
 
-        // -clt steam -account
+    /// <summary>
+    /// <c>-clt steam -account</c>
+    /// </summary>
+    void AddSteamUserCommand(RootCommand rootCommand)
+    {
         var steamuser_account = new Option<string>("-account")
         {
             Description = Strings.L10nCore_CmdSteamAccount,
@@ -178,8 +336,13 @@ partial class Startup // 自定义控制台命令参数
             }
         });
         rootCommand.Subcommands.Add(steamuser);
+    }
 
-        // -clt app -id 282800 -achievement
+    /// <summary>
+    /// <c>-clt app -id 282800 -achievement</c>
+    /// </summary>
+    void AddSteamAppCommand(RootCommand rootCommand)
+    {
         var run_SteamApp = CreateSteamAppCommand(async (id, achievement, cloudmanager, silence) =>
         {
             int exitCode = default;
@@ -211,8 +374,13 @@ partial class Startup // 自定义控制台命令参数
             return exitCode;
         }, out _, out _);
         rootCommand.Subcommands.Add(run_SteamApp);
+    }
 
-        // -clt show -config -cert
+    /// <summary>
+    /// <c>-clt show -config -cert</c>
+    /// </summary>
+    void AddShowCommand(RootCommand rootCommand)
+    {
         var show_cert = new Option<bool>("-cert")
         {
             Description = Strings.L10nCore_CmdCertificateInfo,
@@ -288,32 +456,14 @@ partial class Startup // 自定义控制台命令参数
 #endif
         });
         rootCommand.Subcommands.Add(show);
-
-        //#if MACOS
-        //        var macOS = new Command("macoscert", "Mac 平台 Root 权限 操作指令");
-        //        macOS.AddOption(new Option<string>("-i", "安装证书 参数为用户名 因为 Root 启动无法获取指定用户名"));
-        //        macOS.AddOption(new Option<string>("-d", "删除证书"));
-        //        macOS.Handler = CommandHandler.Create((string i, string d) =>
-        //        {
-        //            if (string.IsNullOrWhiteSpace(i) || string.IsNullOrWhiteSpace(i))
-        //                return (int)CommandExitCode.HttpStatusBadRequest;
-        //            if (!string.IsNullOrWhiteSpace(i))
-        //            {
-
-        //                return (int)CommandExitCode.HttpStatusBadRequest;
-        //            }
-        //            if (!string.IsNullOrWhiteSpace(d))
-        //            {
-        //                using var rootCert = X509CertificatePackable.CreateX509Certificate2(CertificateConstants.DefaultPfxFilePath, (string?)null, X509KeyStorageFlags.Exportable);
-        //                return MacCatalystPlatformServiceImpl.RemoveCertificate(rootCert);
-        //            }
-        //            return (int)CommandExitCode.HttpStatusBadRequest;
-        //        });
-        //#endif
+    }
 
 #if LINUX
-        // -clt linux -i or -d AppDataDirectory
-        //Linux 可以自定义用户文件夹
+    /// <summary>
+    /// <c>-clt linux -i or -d AppDataDirectory</c>，Linux 可以自定义用户文件夹
+    /// </summary>
+    void AddLinuxCommand(RootCommand rootCommand)
+    {
         var linux_ceri = new Option<string>("-ceri")
         {
             Description = Strings.L10nCore_CmdInstallCert,
@@ -347,9 +497,14 @@ partial class Startup // 自定义控制台命令参数
             return (int)CommandExitCode.HttpStatusBadRequest;
         });
         rootCommand.Subcommands.Add(linux);
+    }
 #endif
 
-        // -clt proxy -on
+    /// <summary>
+    /// <c>-clt proxy -on</c>
+    /// </summary>
+    void AddProxyCommand(RootCommand rootCommand)
+    {
         var proxy_on = new Option<bool>("-on")
         {
             Description = Strings.L10nCore_CmdProxyOn,
@@ -378,8 +533,13 @@ partial class Startup // 自定义控制台命令参数
             RunUIApplication(sendMessage: sendMessage);
         });
         rootCommand.Subcommands.Add(proxy);
+    }
 
-        // -clt shutdown
+    /// <summary>
+    /// <c>-clt shutdown</c>
+    /// </summary>
+    void AddShutdownCommand(RootCommand rootCommand)
+    {
         var shutdown = new Command(key_shutdown, Strings.L10nCore_CmdShutdown)
         {
         };
@@ -388,9 +548,14 @@ partial class Startup // 自定义控制台命令参数
             InitSingleInstancePipeline(() => key_shutdown);
         });
         rootCommand.Subcommands.Add(shutdown);
+    }
 
 #if WINDOWS
-        // -clt sudo
+    /// <summary>
+    /// <c>-clt sudo</c>
+    /// </summary>
+    void AddSudoCommand(RootCommand rootCommand)
+    {
         var sudo_n = new Option<string>(IPlatformService.IPCRoot.args_PipeName)
         {
             Description = Strings.L10nCore_CmdPipeName,
@@ -472,9 +637,14 @@ partial class Startup // 自定义控制台命令参数
             }
         });
         rootCommand.Subcommands.Add(sudo);
+    }
 #endif
 
-        // -clt plugins -l {AppServicesLevel} -m {插件名} -n {PipeName} -p {ProcessId} -a {插件需要解析的参数}
+    /// <summary>
+    /// <c>-clt plugins -l {AppServicesLevel} -m {插件名} -n {PipeName} -p {ProcessId} -a {插件需要解析的参数}</c>
+    /// </summary>
+    void AddPluginsCommand(RootCommand rootCommand)
+    {
         var plugins_l = new Option<uint>("-l")
         {
             Description = "AppServicesLevel",
@@ -526,85 +696,6 @@ partial class Startup // 自定义控制台命令参数
             return exitCode;
         });
         rootCommand.Subcommands.Add(plugins);
-
-        //        // -clt types
-        //        var types = new Command("types", "显示所有类型")
-        //        {
-        //            Handler = CommandHandler.Create(() =>
-        //            {
-        //                int exitCode = default;
-        //                using var assemblies_stream = new FileStream(Path.Combine(
-        //                    IOPath.CacheDirectory, "assemblies.txt"),
-        //                    FileMode.OpenOrCreate,
-        //                    FileAccess.Write,
-        //                    FileShare.ReadWrite | FileShare.Delete);
-        //                using var types_stream = new FileStream(Path.Combine(
-        //                    IOPath.CacheDirectory, "types.txt"),
-        //                    FileMode.OpenOrCreate,
-        //                    FileAccess.Write,
-        //                    FileShare.ReadWrite | FileShare.Delete);
-        //                try
-        //                {
-        //                    var assemblies_ = AppDomain.CurrentDomain.GetAssemblies();
-        //                    HashSet<Assembly> assemblies = new(assemblies_);
-        //                    AppDomain.CurrentDomain.AssemblyLoad += (_, args) =>
-        //                    {
-        //                        var assembly = args.LoadedAssembly;
-        //                        if (assemblies.Add(assembly))
-        //                        {
-        //                            ShowAssembly(assembly);
-        //                        }
-        //                    };
-        //                    foreach (var assembly in assemblies_)
-        //                    {
-        //                        ShowAssembly(assembly);
-        //                    }
-
-        //                    void ShowAssembly(Assembly assembly)
-        //                    {
-        //                        lock (types_stream)
-        //                        {
-        //                            var assemblyName = assembly.FullName;
-        //                            if (!string.IsNullOrWhiteSpace(assemblyName))
-        //                            {
-        //                                assemblies_stream.Write(Encoding.UTF8.GetBytes(assemblyName));
-        //                                assemblies_stream.Write("\r\n"u8);
-        //                            }
-        //                            var types = assembly.GetTypes();
-        //                            foreach (var type in types)
-        //                            {
-        //                                var fullName = type.FullName;
-        //                                if (!string.IsNullOrWhiteSpace(fullName))
-        //                                {
-        //                                    types_stream.Write(Encoding.UTF8.GetBytes(fullName));
-        //                                    types_stream.Write("\r\n"u8);
-        //                                }
-        //                            }
-        //                        }
-        //                    }
-        //                    return exitCode = (int)CommandExitCode.HttpStatusCodeOk;
-        //                }
-        //                catch (Exception ex)
-        //                {
-        //                    Console.WriteLine(ex);
-        //                    return exitCode = (int)CommandExitCode.HttpStatusCodeInternalServerError;
-        //                }
-        //                finally
-        //                {
-        //                    types_stream.SetLength(types_stream.Position);
-        //                    types_stream.Flush();
-        //                    types_stream.Dispose();
-        //                    assemblies_stream.SetLength(assemblies_stream.Position);
-        //                    assemblies_stream.Flush();
-        //                    assemblies_stream.Dispose();
-        //                    Console.WriteLine($"ExitCode: {exitCode}");
-        //#if DEBUG
-        //                    Console.ReadLine();
-        //#endif
-        //                }
-        //            }),
-        //        };
-        //        rootCommand.Subcommands.Add(types);
     }
 
     static Command CreateSteamAppCommand(
