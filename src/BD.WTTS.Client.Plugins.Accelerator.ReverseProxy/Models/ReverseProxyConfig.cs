@@ -222,12 +222,13 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     /// </summary>
     /// <remarks>
     /// 与原先的 <c>cache.Count &gt;= max</c> 等价：<paramref name="count"/> 随每次成功的增删维护，
-    /// 淘汰时机与批量（256 条）都不变。
+    /// 淘汰时机与批量（256 条）都不变。返回本次实际淘汰的条目数，仅供 PERF36 埋点统计，
+    /// 调用方不据此改变任何行为。
     /// </remarks>
-    static void TrimCache<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, ref int count, int max)
+    static int TrimCache<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, ref int count, int max)
     {
         if (Volatile.Read(ref count) < max)
-            return;
+            return 0;
 
         var removed = 0;
         foreach (var pair in cache)
@@ -239,6 +240,7 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
                     break;
             }
         }
+        return removed;
     }
 
     internal bool IsScriptHostMatch(string host)
@@ -246,8 +248,12 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         if (!reverseProxyService.IsEnableScript || scriptHostMatchers == null)
             return false;
 
+        Perf36Counters.RecordScriptHostLookup();
         if (scriptHostMatchCache.TryGetValue(host, out var cached))
+        {
+            Perf36Counters.RecordScriptHostHit();
             return cached;
+        }
 
         var matched = false;
         foreach (var matcher in scriptHostMatchers)
@@ -259,9 +265,12 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
             }
         }
 
-        TrimCache(scriptHostMatchCache, ref scriptHostMatchCacheCount, MaxScriptHostCacheEntries);
+        Perf36Counters.RecordScriptHostTrim(TrimCache(scriptHostMatchCache, ref scriptHostMatchCacheCount, MaxScriptHostCacheEntries));
         if (scriptHostMatchCache.TryAdd(host, matched))
+        {
             Interlocked.Increment(ref scriptHostMatchCacheCount);
+            Perf36Counters.RecordScriptHostInsert();
+        }
         return matched;
     }
 
@@ -292,10 +301,22 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
         return span.Length == url.Length ? url : span.ToString();
     }
 
+    /// <summary>
+    /// 缓存键是否为完整 URL 形态（含路径 / 查询 / 片段），否则是纯主机形态
+    /// </summary>
+    /// <remarks>
+    /// 仅用于 PERF36 埋点区分键形态，不参与任何匹配或缓存判定。
+    /// </remarks>
+    static bool IsUrlShapedKey(string key) => key.AsSpan().IndexOfAny('/', '?', '#') >= 0;
+
     internal bool TryGetDomainConfigByHost(string host, [MaybeNullWhen(false)] out IDomainConfig value)
     {
+        Perf36Counters.RecordDomainLookup(urlKey: false);
         if (domainConfigCache.TryGetValue(host, out value))
+        {
+            Perf36Counters.RecordDomainHit();
             return value != null;
+        }
 
         value = LookupDomainConfig(host);
         CacheDomainConfig(host, value);
@@ -306,8 +327,12 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
     {
         var cacheKey = hasPathPattern ? url : ExtractHostFast(url);
 
+        Perf36Counters.RecordDomainLookup(urlKey: hasPathPattern);
         if (domainConfigCache.TryGetValue(cacheKey, out value))
+        {
+            Perf36Counters.RecordDomainHit();
             return value != null;
+        }
 
         value = LookupDomainConfig(url);
         CacheDomainConfig(cacheKey, value);
@@ -322,9 +347,12 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     void CacheDomainConfig(string cacheKey, IDomainConfig? value)
     {
-        TrimCache(domainConfigCache, ref domainConfigCacheCount, MaxDomainCacheEntries);
+        Perf36Counters.RecordDomainTrim(TrimCache(domainConfigCache, ref domainConfigCacheCount, MaxDomainCacheEntries));
         if (domainConfigCache.TryAdd(cacheKey, value))
+        {
             Interlocked.Increment(ref domainConfigCacheCount);
+            Perf36Counters.RecordDomainInsert();
+        }
     }
 
     public bool TryGetScriptConfig(string domain, [MaybeNullWhen(false)] out IEnumerable<IScriptConfig> value)
@@ -335,8 +363,10 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
             return false;
         }
 
+        Perf36Counters.RecordScriptLookup(IsUrlShapedKey(domain));
         if (scriptConfigCache.TryGetValue(domain, out var cached))
         {
+            Perf36Counters.RecordScriptHit();
             value = cached;
             return cached != null;
         }
@@ -353,8 +383,10 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
             return false;
         }
 
+        Perf36Counters.RecordScriptLookup(IsUrlShapedKey(url));
         if (scriptConfigCache.TryGetValue(url, out var cached))
         {
+            Perf36Counters.RecordScriptHit();
             value = cached;
             return cached != null;
         }
@@ -389,9 +421,12 @@ sealed class ReverseProxyConfig : IReverseProxyConfig
 
     void CacheScriptConfig(string url, IScriptConfig[]? value)
     {
-        TrimCache(scriptConfigCache, ref scriptConfigCacheCount, MaxScriptConfigCacheEntries);
+        Perf36Counters.RecordScriptTrim(TrimCache(scriptConfigCache, ref scriptConfigCacheCount, MaxScriptConfigCacheEntries));
         if (scriptConfigCache.TryAdd(url, value))
+        {
             Interlocked.Increment(ref scriptConfigCacheCount);
+            Perf36Counters.RecordScriptInsert();
+        }
     }
 
     public bool TryGetScriptContent(int lid, out string? content)

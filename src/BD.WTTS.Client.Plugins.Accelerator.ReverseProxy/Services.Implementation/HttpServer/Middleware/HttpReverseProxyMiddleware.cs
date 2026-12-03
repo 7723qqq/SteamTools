@@ -46,6 +46,8 @@ sealed partial class HttpReverseProxyMiddleware
         this.reverseProxyConfig = reverseProxyConfig;
         concreteConfig = reverseProxyConfig as ReverseProxyConfig;
         this.logger = logger;
+        // PERF36：仅当设置了 WTTS_PERF36_DUMP_SECONDS 时才会启动按需快照输出，默认什么都不做
+        Perf36Counters.AttachLogger(logger);
     }
 
     static ArgumentOutOfRangeException GetUnknownHttpVersionException(string? actualValue, [CallerArgumentExpression(nameof(actualValue))] string? paramName = null) => new(
@@ -190,6 +192,7 @@ Actual value was {actualValue}.
             {
                 responseBuffer = new ScriptResponseBufferStream(originalBody, MaxScriptBufferSize);
                 context.Response.Body = responseBuffer;
+                Perf36Counters.RecordScriptBuffered();
             }
 
             var error = await httpForwarder.SendAsync(context, destinationPrefix, httpClient, forwarderRequestConfig, HttpTransformer.Empty);
@@ -205,6 +208,8 @@ Actual value was {actualValue}.
                 {
                     if (!responseBuffer.Passthrough)
                         await HandleScriptInject(context, scriptConfigs, responseBuffer.Buffer, originalBody);
+                    else
+                        Perf36Counters.RecordScriptOversizePassthrough();
                 }
                 finally
                 {
@@ -309,12 +314,20 @@ Actual value was {actualValue}.
         {
             var hostValue = host.Value ?? string.Empty;
             var key = (scheme, hostValue);
+            Perf36Counters.RecordDestinationPrefixLookup();
             if (destinationPrefixCache.TryGetValue(key, out var cached))
+            {
+                Perf36Counters.RecordDestinationPrefixHit();
                 return cached;
+            }
 
             var prefix = string.Concat(scheme, "://", hostValue, "/");
+            Perf36Counters.RecordDestinationPrefixCountCall();
             if (destinationPrefixCache.Count >= MaxDestinationPrefixCacheEntries)
+            {
+                Perf36Counters.RecordDestinationPrefixClear();
                 destinationPrefixCache.Clear();
+            }
             destinationPrefixCache.TryAdd(key, prefix);
             return prefix;
         }
@@ -372,6 +385,8 @@ Actual value was {actualValue}.
     {
         await using var _ = body;
 
+        Perf36Counters.RecordScriptHandleCall();
+
         async Task SetBodyAsync(Stream stream)
         {
             context.Response.ContentLength = stream.Length;
@@ -387,12 +402,14 @@ Actual value was {actualValue}.
             context.Response.ContentType == null ||
             !context.Response.ContentType.Contains("text/html", StringComparison.OrdinalIgnoreCase))
         {
+            Perf36Counters.RecordScriptSkippedNotInjectable();
             await SetBodyAsync(body);
             return;
         }
 
         if (IReverseProxyService.Constants.Instance.IsOnlyWorkSteamBrowser && context.Request.UserAgent()?.Contains("Valve Steam") == false)
         {
+            Perf36Counters.RecordScriptSkippedBrowser();
             await SetBodyAsync(body);
             return;
         }
@@ -413,6 +430,8 @@ Actual value was {actualValue}.
                 var contentCompression = context.Response.Headers.ContentEncoding.ToString().ToLowerInvariant();
                 using Stream? bodyDecompress = GetStreamByContentCompression(body, contentCompression, CompressionMode.Decompress, true);
 
+                Perf36Counters.RecordScriptDecompressCall(body.Length);
+
                 using MemoryStream? decompressedStream = bodyDecompress == null ? null : new MemoryStream();
                 ReadOnlyMemory<byte> buffer_;
                 if (bodyDecompress == null)
@@ -423,6 +442,7 @@ Actual value was {actualValue}.
                 {
                     await bodyDecompress.CopyToAsync(decompressedStream!);
                     buffer_ = decompressedStream!.GetBuffer().AsMemory(0, checked((int)decompressedStream.Length));
+                    Perf36Counters.RecordScriptDecompressed(decompressedStream.Length);
                 }
 
                 // https://github.com/dotnet/runtime/blob/v6.0.6/src/libraries/System.Net.Http/src/System/Net/Http/HttpContent.cs#L175
@@ -472,6 +492,11 @@ Actual value was {actualValue}.
 
                     isSetBody = true;
                     await SetBodyAsync(bodyWriter);
+                    Perf36Counters.RecordScriptInjected();
+                }
+                else
+                {
+                    Perf36Counters.RecordScriptPositionNotFound();
                 }
             }
 #if !DEBUG
@@ -480,6 +505,7 @@ Actual value was {actualValue}.
             catch (Exception e)
 #endif
             {
+                Perf36Counters.RecordScriptInjectException();
 #if DEBUG
                 var rawUrl = context.Request.RawUrl();
                 logger.LogError(e, "HandleScriptInject fail, rawUrl: {rawUrl}", rawUrl);
