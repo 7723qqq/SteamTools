@@ -68,7 +68,12 @@ public static class DisplayLayerHelper
     /// 避免把 <c>at Home (please check the cable)</c> 这类非堆栈英文提示整条删掉。
     /// </remarks>
     static readonly Regex stackFrameRegex = new(@"^(?:--->\s*)?at\s+(?:[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\s+)*[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\(", RegexOptions.Compiled);
-    static readonly Regex stackTraceEndRegex = new(@"^---\s*End of (?:inner exception )?stack trace\s*---$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    /// <summary>
+    /// 堆栈分隔行：<c>--- End of stack trace ---</c>、<c>--- End of inner exception stack trace ---</c>
+    /// 与异常跨越 <c>ExceptionDispatchInfo</c> 重抛 / <c>Task.Run</c> 续体时的
+    /// <c>--- End of stack trace from previous location ---</c>
+    /// </summary>
+    static readonly Regex stackTraceEndRegex = new(@"^---\s*End of (?:inner exception )?stack trace(?: from previous location)?\s*---$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex frameSourceRegex = new(@"^in\s+\S+:line\s+\d+$", RegexOptions.Compiled);
     static readonly Regex memberNameErrorRegex = new(@"^[A-Za-z_][A-Za-z0-9_.<>\[\]`+\-]*\s+Error$", RegexOptions.Compiled);
     static readonly Regex innerExceptionMarkerRegex = new(@"^--->\s*", RegexOptions.Compiled);

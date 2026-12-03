@@ -4,6 +4,7 @@ using BD.WTTS.Services.Implementation;
 using BD.WTTS.UI;
 using BD.WTTS.UI.ViewModels;
 using BD.WTTS.UI.ViewModels.Abstractions;
+using System.Runtime.ExceptionServices;
 using AvaNotificationType = Avalonia.Controls.Notifications.NotificationType;
 
 namespace BD.WTTS.UnitTest;
@@ -120,6 +121,38 @@ public sealed class UX21DisplayLayerTest
     [TestCase("   at async System.Threading.Tasks.Task<System.Int32> BD.WTTS.Foo.Bar()")]
     public void CompilerGeneratedAndAsyncFramesAreStripped(string frame)
         => Assert.That(DisplayLayerHelper.SanitizeText($"启动失败\n{frame}"), Is.EqualTo("启动失败"), frame);
+
+    /// <summary>
+    /// 异常跨越 <c>ExceptionDispatchInfo</c> 重抛 / <c>Task.Run</c> 续体时，.NET 还会输出第三种分隔行
+    /// <c>--- End of stack trace from previous location ---</c>，必须与另外两种分隔行一起剥离。
+    /// 先断言原始文本确实含有该分隔行，避免用例给出假信心。
+    /// </summary>
+    [Test]
+    public async Task PreviousLocationSeparatorLinesAreStripped()
+    {
+        const string separator = "--- End of stack trace from previous location ---";
+
+        var taskRunRaw = await CaptureToStringAsync(() => Task.Run(() => throw new InvalidOperationException("Task.Run 失败")));
+        var rethrowRaw = await CaptureToStringAsync(RethrowViaTaskRunAsync);
+
+        var taskRun = DisplayLayerHelper.SanitizeText(taskRunRaw);
+        var rethrow = DisplayLayerHelper.SanitizeText(rethrowRaw);
+
+        Assert.Multiple(() =>
+        {
+            // 原始文本必须真的含有该分隔行，否则这条用例会给出假信心
+            Assert.That(taskRunRaw, Does.Contain(separator));
+            Assert.That(rethrowRaw, Does.Contain(separator));
+
+            AssertNoFrameLinesRemain(taskRun);
+            AssertNoFrameLinesRemain(rethrow);
+
+            Assert.That(taskRun, Does.Not.Contain("---"));
+            Assert.That(rethrow, Does.Not.Contain("---"));
+            Assert.That(taskRun, Is.EqualTo("Task.Run 失败"));
+            Assert.That(rethrow, Is.EqualTo("重抛失败"));
+        });
+    }
 
     /// <summary>
     /// 非堆栈英文提示不能被整条删掉：标识符与 <c>(</c> 之间有空白，真实帧从不这样。
@@ -418,6 +451,23 @@ public sealed class UX21DisplayLayerTest
     {
         await Task.Yield();
         throw new InvalidOperationException("异步失败");
+    }
+
+    /// <summary>
+    /// 捕获后在线程池续体里用 <see cref="ExceptionDispatchInfo"/> 重抛，真实运行时会产生
+    /// <c>--- End of stack trace from previous location ---</c> 分隔行
+    /// </summary>
+    static async Task RethrowViaTaskRunAsync()
+    {
+        try
+        {
+            throw new InvalidOperationException("重抛失败");
+        }
+        catch (Exception ex)
+        {
+            var edi = ExceptionDispatchInfo.Capture(ex);
+            await Task.Run(() => edi.Throw());
+        }
     }
 
     sealed class UX21FakeWindowManager : IWindowManager
