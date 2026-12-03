@@ -65,45 +65,4 @@ public static class SystemWebExtensions
             .Append(queryString)
             .ToString();
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static string? Action(this IUrlHelper helper, string action, QueryString values)
-    {
-        var url = helper.Action(action);
-        if (url != null && values.HasValue)
-        {
-            var length = url.Length + values.Value.Length;
-            return new StringBuilder(length)
-               .Append(url)
-               .Append(values.Value)
-               .ToString();
-        }
-        else
-        {
-            return url;
-        }
-    }
-
-    /// <summary>
-    /// 获取远程客户端的 IP 主机地址
-    /// </summary>
-    /// <param name="request"></param>
-    /// <param name="ipv4"></param>
-    /// <returns></returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static string UserHostAddress(this HttpRequest request, bool ipv4 = true)
-    {
-        var remoteIpAddress = request.HttpContext.Connection.RemoteIpAddress;
-        if (remoteIpAddress == null) throw new ArgumentNullException(nameof(remoteIpAddress));
-        try
-        {
-            return ipv4
-                ? (remoteIpAddress.AddressFamily == AddressFamily.InterNetwork ? remoteIpAddress.ToString() : remoteIpAddress.MapToIPv4().ToString())
-                : (remoteIpAddress.AddressFamily == AddressFamily.InterNetworkV6 ? remoteIpAddress.ToString() : remoteIpAddress.MapToIPv6().ToString());
-        }
-        catch
-        {
-            return remoteIpAddress.ToString();
-        }
-    }
 }

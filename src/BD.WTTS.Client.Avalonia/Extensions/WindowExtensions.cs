@@ -3,21 +3,6 @@ namespace Avalonia.Controls;
 
 public static partial class WindowExtensions
 {
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsActiveWindow(this Window? window)
-    {
-        if (window == null)
-            return false;
-        if (App.Instance.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            if (desktop.Windows.Any_Nullable(x => x == window && x.IsActive && x.IsVisible))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /// <summary>
     /// 设置调整大小模式。
     /// </summary>
@@ -71,12 +56,5 @@ public static partial class WindowExtensions
             // ignored
         }
 #endif
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ShowActivate(this Window window)
-    {
-        if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
-        window.Activate();
     }
 }
