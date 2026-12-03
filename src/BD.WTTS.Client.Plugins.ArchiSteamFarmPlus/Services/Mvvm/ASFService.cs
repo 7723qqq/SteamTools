@@ -337,7 +337,15 @@ public sealed class ASFService : ReactiveObject
         PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
     });
 
-    public async void DownloadASFAsync(string variant = "win-x64", IProgress<float>? progress = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 下载并解压 ASF
+    /// </summary>
+    /// <remarks>
+    /// 返回 <see cref="Task"/> 而不是 <c>async void</c>：调用方需要知道下载何时结束（成功、失败或取消），
+    /// 才能关闭进度对话框，否则失败时对话框会永远停在进度条上。
+    /// 内部已处理全部异常并给出提示，方法本身不会让任务进入失败状态。
+    /// </remarks>
+    public async Task DownloadASFAsync(string variant = "win-x64", IProgress<float>? progress = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -401,11 +409,17 @@ public sealed class ASFService : ReactiveObject
                     }
                 }
 
-                ZipFile.ExtractToDirectory(downloadSavingPath, downloadSavingDir);
+                // 覆盖已存在的文件：取消或失败后重新下载时，上一次可能已经解出部分文件，
+                // 不覆盖会直接抛 IOException，重试永远失败。
+                ZipFile.ExtractToDirectory(downloadSavingPath, downloadSavingDir, overwriteFiles: true);
                 ASFSettings.ArchiSteamFarmExePath.Value = Path.Combine(downloadSavingDir, "ArchiSteamFarm.exe");
                 progress?.Report(100);
                 Toast.Show(ToastIcon.Success, BD.WTTS.Client.Resources.Strings.L10nAsf_Text097);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户主动取消：不是错误，不弹错误提示，交给调用方关闭进度对话框
         }
         catch (Exception ex)
         {
