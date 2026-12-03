@@ -239,6 +239,45 @@ static unsafe partial class Program
 #endif
 
 #if NETFRAMEWORK
+        if (!ReadDotNetVersionFromAppConfig())
+            return (int)ExitCode.Failure_read_dotnet_version;
+#endif
+
+        var baseDirectory =
+#if NET46_OR_GREATER || NETCOREAPP
+                AppContext.BaseDirectory;
+#else
+                AppDomain.CurrentDomain.BaseDirectory;
+#endif
+
+        if (args.Length == 0 && !CompatibilityCheck(baseDirectory))
+            return 0;
+
+        string hostfxr_path, dotnet_runtime_path, aspnetcore_runtime_path, config_path, dotnetlib_path;
+
+        // STEP 0: Search HostFxr
+        if (!TrySearchHostFxr(baseDirectory,
+            out hostfxr_path, out dotnet_runtime_path, out aspnetcore_runtime_path,
+            out var frameworkMissingExitCode))
+            return frameworkMissingExitCode;
+
+        if (!TryResolveEntryPointFiles(baseDirectory, out config_path, out dotnetlib_path, out var entryPointExitCode))
+            return entryPointExitCode;
+
+        var fviExitCode = VerifyFileVersionInfo(dotnetlib_path);
+        if (fviExitCode != 0)
+            return fviExitCode;
+
+        // STEP 1 ~ STEP 3
+        return LoadAndRunManagedEntryPoint(hostfxr_path, config_path, dotnetlib_path);
+    }
+
+#if NETFRAMEWORK
+    /// <summary>
+    /// 从 App.config 读取需要加载的运行时版本，返回 <see langword="false"/> 时执行退出
+    /// </summary>
+    static bool ReadDotNetVersionFromAppConfig()
+    {
         try
         {
             var dotnet_version_ = ConfigurationManager.AppSettings["d"]; // 由 App.config 中的配置键控制加载运行时版本
@@ -288,24 +327,29 @@ static unsafe partial class Program
         }
 
         if (dotnet_version == default)
-            return (int)ExitCode.Failure_read_dotnet_version;
+            return false;
+        return true;
+    }
 #endif
 
-        var baseDirectory =
-#if NET46_OR_GREATER || NETCOREAPP
-                AppContext.BaseDirectory;
-#else
-                AppDomain.CurrentDomain.BaseDirectory;
-#endif
-
-        if (args.Length == 0 && !CompatibilityCheck(baseDirectory))
-            return 0;
-
+    /// <summary>
+    /// STEP 0: 查找 hostfxr 与运行时目录，返回 <see langword="false"/> 时执行退出
+    /// </summary>
+    /// <param name="baseDirectory">程序根目录</param>
+    /// <param name="hostfxr_path">hostfxr 本机库路径</param>
+    /// <param name="dotnet_runtime_path">.NET 运行时目录</param>
+    /// <param name="aspnetcore_runtime_path">AspNetCore 运行时目录</param>
+    /// <param name="exitCode">未找到运行时时的退出码</param>
+    static bool TrySearchHostFxr(
+        string baseDirectory,
+        out string hostfxr_path,
+        out string dotnet_runtime_path,
+        out string aspnetcore_runtime_path,
+        out int exitCode)
+    {
         //var requireAspNetCore = RequireAspNetCore(baseDirectory);
         const bool requireAspNetCore = true;
-        string hostfxr_path, dotnet_runtime_path, aspnetcore_runtime_path, config_path, dotnetlib_path;
 
-        // STEP 0: Search HostFxr
         for (byte i = 0; true; i++)
         {
             var dotnet_root = i switch
@@ -338,7 +382,11 @@ static unsafe partial class Program
                 {
                     DownloadDotNetRuntime();
                 }
-                return (int)ExitCode.FrameworkMissingFailure;
+                hostfxr_path = default!;
+                dotnet_runtime_path = default!;
+                aspnetcore_runtime_path = default!;
+                exitCode = (int)ExitCode.FrameworkMissingFailure;
+                return false;
             }
             if (
 #if !NET35
@@ -409,7 +457,8 @@ static unsafe partial class Program
                         Directory.Exists(dotnet_runtime_path) && !PathIsDirectoryEmpty(dotnet_runtime_path) &&
                         (!requireAspNetCore || (Directory.Exists(aspnetcore_runtime_path) && !PathIsDirectoryEmpty(aspnetcore_runtime_path))))
                     {
-                        break;
+                        exitCode = default;
+                        return true;
                     }
 
                 }
@@ -419,7 +468,21 @@ static unsafe partial class Program
 
             }
         }
+    }
 
+    /// <summary>
+    /// 解析托管程序集与运行时配置路径，返回 <see langword="false"/> 时执行退出
+    /// </summary>
+    /// <param name="baseDirectory">程序根目录</param>
+    /// <param name="config_path">运行时配置路径</param>
+    /// <param name="dotnetlib_path">托管程序集路径</param>
+    /// <param name="exitCode">找不到入口文件时的退出码</param>
+    static bool TryResolveEntryPointFiles(
+        string baseDirectory,
+        out string config_path,
+        out string dotnetlib_path,
+        out int exitCode)
+    {
         config_path =
 #if NET35
             PathCombine
@@ -441,10 +504,20 @@ static unsafe partial class Program
             dotnetlib_path = string.Join(Path.DirectorySeparatorChar.ToString(), new[] { ProjectUtils.ProjPath, "src", "BD.WTTS.Client.Avalonia.App", "bin", "Debug", $"net{dotnet_version_major}.{dotnet_version_minor}-windows10.0.19041", $"{dotnet_dll_name}.dll" });
 #else
             ShowErrMessageBox($"Loading assembly failed \"{dotnetlib_path}\"");
-            return (int)ExitCode.EntryPointFileNotFound;
+            exitCode = (int)ExitCode.EntryPointFileNotFound;
+            return false;
 #endif
         }
+        exitCode = default;
+        return true;
+    }
 
+    /// <summary>
+    /// 校验托管程序集的文件版本信息，返回 0 表示校验通过，否则为对应的退出码
+    /// </summary>
+    /// <param name="dotnetlib_path">托管程序集路径</param>
+    static int VerifyFileVersionInfo(string dotnetlib_path)
+    {
         var fvi = FileVersionInfo.GetVersionInfo(dotnetlib_path);
         if (fvi.Comments != Description)
             return (int)ExitCode.Failure_fvi_Description;
@@ -454,7 +527,17 @@ static unsafe partial class Program
             return (int)ExitCode.Failure_fvi_Copyright;
         if (fvi.LegalTrademarks != Trademark)
             return (int)ExitCode.Failure_fvi_Trademark;
+        return default;
+    }
 
+    /// <summary>
+    /// STEP 1 ~ STEP 3：加载 hostfxr、初始化运行时并调用托管入口点
+    /// </summary>
+    /// <param name="hostfxr_path">hostfxr 本机库路径</param>
+    /// <param name="config_path">运行时配置路径</param>
+    /// <param name="dotnetlib_path">托管程序集路径</param>
+    static int LoadAndRunManagedEntryPoint(string hostfxr_path, string config_path, string dotnetlib_path)
+    {
         delegate* unmanaged[Cdecl]<nint, nint, out nint, int> init_fptr;
         delegate* unmanaged[Cdecl]<nint, hostfxr_delegate_type, out delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint, out delegate* unmanaged[Cdecl]<nint, int, int>, int>, int> get_delegate_fptr;
         delegate* unmanaged[Cdecl]<nint, int> close_fptr;

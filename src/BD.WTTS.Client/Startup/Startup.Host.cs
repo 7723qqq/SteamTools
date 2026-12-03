@@ -3,6 +3,12 @@ namespace BD.WTTS;
 
 partial class Startup // 配置 Host
 {
+    /// <summary>
+    /// 启动应用程序，<b>各阶段的先后顺序不得调整</b>
+    /// </summary>
+    /// <param name="level">服务等级，为 <see langword="null"/> 时按是否主进程取默认值</param>
+    /// <param name="sendMessage">单实例管道收到消息时需要转发的内容</param>
+    /// <param name="loadModules">需要加载的插件模块名</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void RunUIApplication(
         AppServicesLevel? level = null,
@@ -10,6 +16,48 @@ partial class Startup // 配置 Host
         params string[] loadModules)
     {
 #if DEBUG
+        SetDebugConsoleTitle();
+#endif
+
+#if STARTUP_WATCH_TRACE || DEBUG
+        WatchTrace.Start();
+#endif
+
+        ApplyAppServicesLevelFlags(level);
+
+        var directoryExists = ISettings.DirectoryExists();
+
+        var @delegate = LoadGeneralAndUISettings(directoryExists, out var generalSettings);
+
+#if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
+        InitPluginsCore(generalSettings, loadModules);
+#endif
+
+        if (!InitMainProcessPipeline(sendMessage))
+        {
+            return;
+        }
+
+        ApplyWebProxyMode(generalSettings);
+
+        LoadSteamAndPluginSettings(directoryExists, ref @delegate);
+
+#if STARTUP_WATCH_TRACE || DEBUG
+        WatchTrace.Stop();
+#endif
+
+        LoadLogicApplication();
+
+        if (!IsDesignMode && IsMainProcess)
+            StartUIApplication();
+    }
+
+#if DEBUG
+    /// <summary>
+    /// 设置调试用的控制台标题
+    /// </summary>
+    void SetDebugConsoleTitle()
+    {
         var consoleTitle = Constants.CUSTOM_URL_SCHEME_NAME;
         if (!string.IsNullOrWhiteSpace(ModuleName))
             consoleTitle = $"{consoleTitle}({ModuleName})";
@@ -24,12 +72,15 @@ partial class Startup // 配置 Host
             return default;
 #endif
         }
+    }
 #endif
 
-#if STARTUP_WATCH_TRACE || DEBUG
-        WatchTrace.Start();
-#endif
-
+    /// <summary>
+    /// 按服务等级计算各项 <c>Has*</c> 标记
+    /// </summary>
+    /// <param name="level">服务等级，为 <see langword="null"/> 时按是否主进程取默认值</param>
+    void ApplyAppServicesLevelFlags(AppServicesLevel? level)
+    {
         level ??= IsMainProcess ? AppServicesLevel.MainProcess : AppServicesLevel.Min;
 
         HasTrayIcon = level.Value.HasFlag(AppServicesLevel.AppUpdateAndTrayIcon);
@@ -44,19 +95,23 @@ partial class Startup // 配置 Host
 #if STARTUP_WATCH_TRACE || DEBUG
         WatchTrace.Record("AppServicesLevel.HasFlag");
 #endif
+    }
 
-        var directoryExists = ISettings.DirectoryExists();
-
-        #region 初始化通用【配置/设置】 GeneralSettings
-
-        if (ISettings<GeneralSettings_>.Load(directoryExists, out var @delegate, out var generalSettings))
+    /// <summary>
+    /// 初始化通用【配置/设置】与界面设置，返回需要注册到依赖注入容器的配置委托
+    /// </summary>
+    /// <param name="directoryExists">设置目录是否已存在</param>
+    /// <param name="generalSettings">通用设置</param>
+    Action<IServiceCollection>? LoadGeneralAndUISettings(
+        bool directoryExists,
+        out IOptionsMonitor<GeneralSettings_>? generalSettings)
+    {
+        if (ISettings<GeneralSettings_>.Load(directoryExists, out var @delegate, out generalSettings))
             InvalidConfigurationFileNames.Add(GeneralSettings_.Name);
 
 #if STARTUP_WATCH_TRACE || DEBUG
         WatchTrace.Configure(generalSettings?.CurrentValue.ShowStartupDiagnostics ?? false);
 #endif
-
-        #endregion
 
         // Apply the saved culture before plugins and view models capture localized text.
         // 无效的配置文件同样需要注册 DI，否则首次访问 UISettings 时将缺少 IOptionsMonitor
@@ -65,6 +120,16 @@ partial class Startup // 配置 Host
         @delegate += @delegate1;
         ResourceService.InitializeLanguage(uiSettings?.CurrentValue.Language);
 
+        return @delegate;
+    }
+
+    /// <summary>
+    /// 加载插件并剔除重复的插件
+    /// </summary>
+    /// <param name="generalSettings">通用设置</param>
+    /// <param name="loadModules">需要加载的插件模块名</param>
+    void InitPluginsCore(IOptionsMonitor<GeneralSettings_>? generalSettings, string[] loadModules)
+    {
 #if (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
         if (IsMainProcess || HasIPCRoot || loadModules.Length != 0)
         {
@@ -124,19 +189,34 @@ partial class Startup // 配置 Host
 #endif
         }
 #endif
+    }
 
+    /// <summary>
+    /// 主进程初始化单实例管道，返回 <see langword="false"/> 时执行退出
+    /// </summary>
+    /// <param name="sendMessage">单实例管道收到消息时需要转发的内容</param>
+    bool InitMainProcessPipeline(Func<string>? sendMessage)
+    {
         if (IsMainProcess)
         {
             if (!InitSingleInstancePipeline(sendMessage))
             {
-                return;
+                return false;
             }
             singleInstancePipeline.ThrowIsNull().MessageReceived += OnMessageReceived;
 #if STARTUP_WATCH_TRACE || DEBUG
             WatchTrace.Record("InitSingleInstancePipeline");
 #endif
         }
+        return true;
+    }
 
+    /// <summary>
+    /// 按设置还原 <see cref="HttpClient.DefaultProxy"/>
+    /// </summary>
+    /// <param name="generalSettings">通用设置</param>
+    void ApplyWebProxyMode(IOptionsMonitor<GeneralSettings_>? generalSettings)
+    {
         if (HasHttpClientFactory || HasHttpProxy)
         {
             void SetWebProxyMode(AppWebProxyMode mode)
@@ -190,9 +270,15 @@ partial class Startup // 配置 Host
             WatchTrace.Record("DynamicHttpWindowsProxy");
 #endif
         }
+    }
 
-        #region 初始化【配置/设置】 Settings/Configuration
-
+    /// <summary>
+    /// 初始化 Steam 设置与插件配置，并写入 <see cref="Configuration"/>
+    /// </summary>
+    /// <param name="directoryExists">设置目录是否已存在</param>
+    /// <param name="delegate">已累积的配置委托</param>
+    void LoadSteamAndPluginSettings(bool directoryExists, ref Action<IServiceCollection>? @delegate)
+    {
         if (ISettings<SteamSettings_>.Load(directoryExists, out var @delegate2))
             InvalidConfigurationFileNames.Add(SteamSettings_.Name);
         @delegate += @delegate2;
@@ -233,16 +319,6 @@ partial class Startup // 配置 Host
 #if STARTUP_WATCH_TRACE || DEBUG
         WatchTrace.Record("LoadSettings");
 #endif
-        #endregion
-
-#if STARTUP_WATCH_TRACE || DEBUG
-        WatchTrace.Stop();
-#endif
-
-        LoadLogicApplication();
-
-        if (!IsDesignMode && IsMainProcess)
-            StartUIApplication();
     }
 
     async void OnMessageReceived(string value)
