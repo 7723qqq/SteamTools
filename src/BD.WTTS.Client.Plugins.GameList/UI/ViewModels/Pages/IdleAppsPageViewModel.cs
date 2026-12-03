@@ -44,31 +44,44 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
         try
         {
             var result = await MessageBox.ShowAsync(Strings.GameList_DeleteAll, button: MessageBox.Button.OKCancel);
-            if (result.IsOK())
+            if (!result.IsOK()) return;
+
+            var afkAppList = GameLibrarySettings.AFKAppList.Value;
+            if (afkAppList == null) return;
+
+            // 逐个结束挂机进程并统计失败：此前整个循环包在一个 try 里，中途抛异常后仍然清空列表与设置并提示成功，
+            // 结果是残留挂机进程 + 「移除成功」。
+            string? failedName = null;
+            foreach (var item in afkAppList)
             {
-                if (GameLibrarySettings.AFKAppList.Value != null)
+                try
                 {
-                    try
-                    {
-                        foreach (var item in GameLibrarySettings.AFKAppList.Value)
-                        {
-                            SteamConnectService.Current.StopIdleApp(item.Key);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        ex.LogAndShowT(nameof(IdleAppsPageViewModel));
-                    }
-                    MainThread2.BeginInvokeOnMainThread(() =>
-                    {
-                        IdleGameList.Clear();
-                        RunState = false;
-                        GameLibrarySettings.AFKAppList.Value.Clear();
-                        GameLibrarySettings.AFKAppList.RaiseValueChanged();
-                        Toast.Show(ToastIcon.Success, Strings.GameList_DeleteSuccess);
-                    });
+                    SteamConnectService.Current.StopIdleApp(item.Key);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(nameof(IdleAppsPageViewModel), ex, "Could not stop the idle app.");
+                    failedName ??= item.Value ?? item.Key.ToString();
                 }
             }
+
+            if (failedName != null)
+            {
+                // 仍有挂机进程没有结束：保留列表与设置，只提示失败原因，不提示成功。
+                // 已结束的进程会在下次刷新时显示为未运行。
+                Toast.Show(ToastIcon.Error, Strings.Error_EndProcessFailed_.Format(failedName));
+                return;
+            }
+
+            MainThread2.BeginInvokeOnMainThread(() =>
+            {
+                IdleGameList.Clear();
+                RunState = false;
+                // 复用上面已确认非空的实例，避免在闭包里再次解引用可能为空的设置值
+                afkAppList.Clear();
+                GameLibrarySettings.AFKAppList.RaiseValueChanged();
+                Toast.Show(ToastIcon.Success, Strings.GameList_DeleteSuccess);
+            });
         }
         catch (Exception ex)
         {
@@ -192,15 +205,36 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// 等待 Steam 游戏库加载完成的最长时间，超时后按当前已加载的数据继续，避免无限静默等待
+    /// </summary>
+    static readonly TimeSpan gameListLoadingTimeout = TimeSpan.FromSeconds(30);
+
+    bool isRefreshing;
+
     public async void Refresh_Click()
     {
+        // 该方法同时被设置变更订阅与界面命令调用，异常不能让 async void 冒泡终止进程
+        if (isRefreshing) return;
+        isRefreshing = true;
+        // 复用启停用的加载态：界面已有对应的进度指示，刷新期间不再静默等待
+        RunLoaingState = true;
         try
         {
             var list = new ObservableCollection<SteamApp>();
             if (GameLibrarySettings.AFKAppList.Any_Nullable())
             {
+                var waiting = Stopwatch.StartNew();
                 while (SteamConnectService.Current.IsLoadingGameList)
+                {
+                    if (waiting.Elapsed >= gameListLoadingTimeout)
+                    {
+                        Log.Warn(nameof(IdleAppsPageViewModel),
+                            "Timed out waiting for the Steam game list to finish loading.");
+                        break;
+                    }
                     await Task.Delay(500);
+                }
 
                 foreach (var item in GameLibrarySettings.AFKAppList.Value!)
                 {
@@ -220,8 +254,12 @@ public sealed partial class IdleAppsPageViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            // 该方法同时被设置变更订阅与界面命令调用，异常不能让 async void 冒泡终止进程
             ex.LogAndShowT(nameof(IdleAppsPageViewModel));
+        }
+        finally
+        {
+            isRefreshing = false;
+            RunLoaingState = false;
         }
     }
 }
