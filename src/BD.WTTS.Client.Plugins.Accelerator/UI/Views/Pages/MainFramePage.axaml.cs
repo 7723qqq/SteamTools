@@ -1,36 +1,24 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using BD.WTTS.UI.Views.Controls;
 
 namespace BD.WTTS.UI.Views.Pages;
 
-public partial class MainFramePage : UserControl
+public partial class MainFramePage : MainFramePageBase
 {
     CancellationTokenSource? serviceWait;
 
     public MainFramePage()
     {
         InitializeComponent();
-        InnerNavFrame.NavigationFailed += (_, args) =>
-        {
-            Log.Error(nameof(MainFramePage), args.Exception,
-                "Could not navigate to nested page {page}.", args.SourcePageType?.FullName);
-            Toast.Show(ToastIcon.Error, Strings.Error_PageFault);
-        };
-
-        Tabs.SelectionChanged += Tabs_SelectionChanged;
+        InitializeMainFrame(nameof(MainFramePage), Strings.Error_PageFault);
     }
 
-    protected override void OnLoaded(RoutedEventArgs e)
-    {
-        base.OnLoaded(e);
+    protected override TabStrip TabStripControl => Tabs;
 
-        if (Tabs.SelectedIndex < 0 && Tabs.ItemCount > 0)
-            Tabs.SelectedIndex = 0;
-        else
-            ShowSelectedPage();
-    }
+    protected override Frame NavigationFrame => InnerNavFrame;
 
     protected override void OnUnloaded(RoutedEventArgs e)
     {
@@ -74,13 +62,11 @@ public partial class MainFramePage : UserControl
     private async void ViewServiceLogsButton_Click(object? sender, RoutedEventArgs e) => await LogFilesDialog.ShowAsync(this,
         Path.Combine(IApplication.LogDirPath, AssemblyInfo.Accelerator), Strings.CommunityFix_ProxyLog);
 
-    private void Tabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (e.Source == Tabs)
-            ShowSelectedPage();
-    }
+    // 与其它插件不同，这里不检查 IsLoaded：ShowSelectedPage 开头自己会判定
+    protected override bool ShouldShowPageOnSelectionChanged(SelectionChangedEventArgs e)
+        => ReferenceEquals(e.Source, TabStripControl);
 
-    private async void ShowSelectedPage()
+    protected override async void ShowSelectedPage()
     {
         if (!IsLoaded || serviceWait != null)
             return;
@@ -124,14 +110,16 @@ public partial class MainFramePage : UserControl
         }
 
         WaitingForService.IsVisible = false;
-        var pageType = Tabs.SelectedItem switch
-        {
-            var item when ReferenceEquals(item, AcceleratorTab) => typeof(AcceleratorPage2),
-            var item when ReferenceEquals(item, ScriptTab) => typeof(ScriptPage),
-            _ => null,
-        };
+        var pageType = ResolvePageType(TabStripControl.SelectedItem);
 
-        if (pageType is not null && InnerNavFrame.CurrentSourcePageType != pageType)
-            InnerNavFrame.Navigate(pageType, null, FrameEffect.NoTransition);
+        if (pageType is not null && NavigationFrame.CurrentSourcePageType != pageType)
+            NavigationFrame.Navigate(pageType, null, FrameEffect.NoTransition);
     }
+
+    protected override Type? ResolvePageType(object? selectedItem) => selectedItem switch
+    {
+        var item when ReferenceEquals(item, AcceleratorTab) => typeof(AcceleratorPage2),
+        var item when ReferenceEquals(item, ScriptTab) => typeof(ScriptPage),
+        _ => null,
+    };
 }

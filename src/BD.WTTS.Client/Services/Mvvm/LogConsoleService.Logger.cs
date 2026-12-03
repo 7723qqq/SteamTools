@@ -1,4 +1,3 @@
-#if !ANDROID && !IOS
 #if APP_REVERSE_PROXY
 using System.Buffers;
 using System.Text.Unicode;
@@ -6,6 +5,8 @@ using System.Text.Unicode;
 
 // ReSharper disable once CheckNamespace
 namespace BD.WTTS.Services;
+
+#if !ANDROID && !IOS
 
 partial class LogConsoleService
 {
@@ -94,9 +95,6 @@ partial class LogConsoleService
 
     #region 服务进程部分
 
-    static readonly string _messagePadding = new string(' ', 6);
-    static readonly string _newLineWithMessagePadding = Environment.NewLine + _messagePadding;
-
     static byte[] CreateDefaultLogMessage(string logName, int eventId, string? message, Exception? exception)
     {
         // https://github.com/dotnet/extensions/blob/v3.1.5/src/Logging/Logging.Console/src/ConsoleLogger.cs
@@ -104,38 +102,8 @@ partial class LogConsoleService
         // https://github.com/dotnet/runtime/blob/v9.0.0-preview.7.24405.7/src/libraries/Microsoft.Extensions.Logging.Console/src/SimpleConsoleFormatter.cs
 
         StringBuilder builder = new();
-        CreateDefaultLogMessage(builder, logName, eventId, message, exception);
+        DefaultLogMessageFormatter.CreateDefaultLogMessage(builder, logName, eventId, message, exception);
         return Encoding.UTF8.GetBytes(builder.ToString());
-    }
-
-    static void CreateDefaultLogMessage(StringBuilder logBuilder, string logName, int eventId, string? message, Exception? exception)
-    {
-        // Example:
-        // INFO: ConsoleApp.Program[10]
-        //       Request received
-
-        // category and event id
-        logBuilder.Append(logName);
-        logBuilder.Append('[');
-        logBuilder.Append(eventId);
-        logBuilder.AppendLine("]");
-
-        if (!string.IsNullOrEmpty(message))
-        {
-            // message
-            logBuilder.Append(_messagePadding);
-
-            var len = logBuilder.Length;
-            logBuilder.AppendLine(message);
-            logBuilder.Replace(Environment.NewLine, _newLineWithMessagePadding, len, message.Length);
-        }
-
-        // Example:
-        // System.InvalidOperationException
-        //    at Namespace.Class.Function() in File:line X
-        if (exception != null)
-            // exception message
-            logBuilder.AppendLine(exception.ToString());
     }
 
 #if APP_REVERSE_PROXY
@@ -286,3 +254,43 @@ partial class LogConsoleService
     #endregion
 }
 #endif
+
+/// <summary>
+/// 客户端默认日志消息的拼接，<c>ClientLogger</c> 与 <c>LogConsoleService</c> 的日志源共用
+/// <para>https://github.com/dotnet/extensions/blob/v3.1.5/src/Logging/Logging.Console/src/ConsoleLogger.cs</para>
+/// </summary>
+static class DefaultLogMessageFormatter
+{
+    static readonly string _messagePadding = new string(' ', 6);
+    static readonly string _newLineWithMessagePadding = Environment.NewLine + _messagePadding;
+
+    public static void CreateDefaultLogMessage(StringBuilder logBuilder, string logName, int eventId, string? message, Exception? exception)
+    {
+        // Example:
+        // INFO: ConsoleApp.Program[10]
+        //       Request received
+
+        // category and event id
+        logBuilder.Append(logName);
+        logBuilder.Append('[');
+        logBuilder.Append(eventId);
+        logBuilder.AppendLine("]");
+
+        if (!string.IsNullOrEmpty(message))
+        {
+            // message
+            logBuilder.Append(_messagePadding);
+
+            var len = logBuilder.Length;
+            logBuilder.AppendLine(message);
+            logBuilder.Replace(Environment.NewLine, _newLineWithMessagePadding, len, message.Length);
+        }
+
+        // Example:
+        // System.InvalidOperationException
+        //    at Namespace.Class.Function() in File:line X
+        if (exception != null)
+            // exception message
+            logBuilder.AppendLine(exception.ToString());
+    }
+}

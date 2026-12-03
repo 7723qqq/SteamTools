@@ -12,33 +12,28 @@ namespace Microsoft.NodejsTools.SharedProject;
 /// </summary>
 static partial class SystemUtility
 {
-    static readonly StrategyBasedComWrappers wrappers = new();
-
     internal static void ExecuteProcessUnElevated(string process, string args, string currentDirectory = "")
     {
-        var initialized = CoInitializeEx(0, 2);
-        if (initialized < 0 && initialized != unchecked((int)0x80010106))
-            Marshal.ThrowExceptionForHR(initialized);
+        var initialized = ComUtility.CoInitializeApartmentThreaded();
 
         ComObject? windows = null, provider = null, browser = null, view = null, folder = null, dispatch = null;
         try
         {
             var classId = new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39");
             var interfaceId = new Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85");
-            Marshal.ThrowExceptionForHR(CoCreateInstance(in classId, 0, 4, in interfaceId, out var pointer));
-            windows = WrapOwnedPointer(pointer);
+            windows = ComUtility.CreateInstance(in classId, 4, in interfaceId);
             using var location = ComVariant.Create(0); // CSIDL_DESKTOP
             var nativeLocation = AutomationVariant.Borrow(in location);
             var root = default(AutomationVariant);
-            provider = WrapOwnedPointer(((IShellWindowsNative)(object)windows).FindWindowSW(in nativeLocation, in root, 8, out _, 1));
+            provider = ComUtility.WrapOwnedPointer(((IShellWindowsNative)(object)windows).FindWindowSW(in nativeLocation, in root, 8, out _, 1));
 
             var serviceId = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
             interfaceId = new Guid("000214E2-0000-0000-C000-000000000046");
-            browser = WrapOwnedPointer(((IShellServiceProviderNative)(object)provider).QueryService(in serviceId, in interfaceId));
-            view = WrapOwnedPointer(((IShellBrowserNative)(object)browser).QueryActiveShellView());
+            browser = ComUtility.WrapOwnedPointer(((IShellServiceProviderNative)(object)provider).QueryService(in serviceId, in interfaceId));
+            view = ComUtility.WrapOwnedPointer(((IShellBrowserNative)(object)browser).QueryActiveShellView());
             interfaceId = new Guid("00020400-0000-0000-C000-000000000046");
-            folder = WrapOwnedPointer(((IShellViewNative)(object)view).GetItemObject(0, in interfaceId));
-            dispatch = WrapOwnedPointer(((IShellFolderViewDualNative)(object)folder).GetApplication());
+            folder = ComUtility.WrapOwnedPointer(((IShellViewNative)(object)view).GetItemObject(0, in interfaceId));
+            dispatch = ComUtility.WrapOwnedPointer(((IShellFolderViewDualNative)(object)folder).GetApplication());
 
             using var arguments = ComVariant.Create(args);
             using var directory = ComVariant.Create(currentDirectory);
@@ -56,30 +51,9 @@ static partial class SystemUtility
             browser?.FinalRelease();
             provider?.FinalRelease();
             windows?.FinalRelease();
-            if (initialized >= 0) CoUninitialize();
+            ComUtility.CoUninitializeIfInitialized(initialized);
         }
     }
-
-    static ComObject WrapOwnedPointer(nint pointer)
-    {
-        try
-        {
-            return (ComObject)wrappers.GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance);
-        }
-        finally
-        {
-            Marshal.Release(pointer);
-        }
-    }
-
-    [LibraryImport("ole32.dll")]
-    private static partial int CoInitializeEx(nint reserved, uint flags);
-
-    [LibraryImport("ole32.dll")]
-    private static partial void CoUninitialize();
-
-    [LibraryImport("ole32.dll")]
-    private static partial int CoCreateInstance(in Guid classId, nint outer, uint context, in Guid interfaceId, out nint instance);
 }
 
 // Blittable view of VARIANT: 8-byte header followed by its largest union member

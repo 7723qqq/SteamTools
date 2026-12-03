@@ -27,17 +27,8 @@ sealed class AvaloniaFilePickerPlatformService : BaseService, IServiceBase, IOpe
         public IEnumerable<string>? GetPlatformFileType(Platform platform)
         {
             foreach (var value in Values)
-            {
-                if (value.Patterns != null)
-                    foreach (var item in value.Patterns)
-                        yield return item;
-                if (value.MimeTypes != null)
-                    foreach (var item in value.MimeTypes)
-                        yield return item;
-                if (value.AppleUniformTypeIdentifiers != null)
-                    foreach (var item in value.AppleUniformTypeIdentifiers)
-                        yield return item;
-            }
+                foreach (var item in AvaloniaFilePickerFileTypeFilter.EnumeratePlatformFileType(value.Patterns, value.MimeTypes, value.AppleUniformTypeIdentifiers))
+                    yield return item;
         }
     }
 

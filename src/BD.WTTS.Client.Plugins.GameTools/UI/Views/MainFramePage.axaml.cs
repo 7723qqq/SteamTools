@@ -1,36 +1,29 @@
-using Avalonia.Controls;
-using Avalonia.Interactivity;
+using Avalonia.Controls.Primitives;
 
 namespace BD.WTTS.UI.Views.Pages;
 
-public partial class MainFramePage : UserControl
+public partial class MainFramePage : MainFramePageBase
 {
     public MainFramePage()
     {
         InitializeComponent();
-
-        Tabs.SelectionChanged += Tabs_SelectionChanged;
+        // 行为变更（QUAL27，已批准）：补上与其它插件一致的 NavigationFailed 处理。
+        // 只回退这一项时，把下面这行换成 SubscribeTabSelection(); 其余行为与原来一致。
+        InitializeMainFrame(nameof(MainFramePage), Strings.Error_PageFault);
     }
 
-    protected override void OnLoaded(RoutedEventArgs e)
-    {
-        base.OnLoaded(e);
+    protected override TabStrip TabStripControl => Tabs;
 
-        if (Tabs.SelectedItem is null)
-            Tabs.SelectedItem = BorderlessTab;
+    protected override Frame NavigationFrame => InnerNavFrame;
+
+    protected override void EnsureInitialSelection()
+    {
+        if (TabStripControl.SelectedItem is null)
+            TabStripControl.SelectedItem = BorderlessTab;
         else
             ShowSelectedPage();
     }
 
-    private void Tabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (IsLoaded && e.Source == Tabs)
-            ShowSelectedPage();
-    }
-
-    private void ShowSelectedPage()
-    {
-        if (ReferenceEquals(Tabs.SelectedItem, BorderlessTab) && InnerNavFrame.CurrentSourcePageType != typeof(BorderlessGamePage))
-            InnerNavFrame.Navigate(typeof(BorderlessGamePage), null, FrameEffect.NoTransition);
-    }
+    protected override Type? ResolvePageType(object? selectedItem) =>
+        ReferenceEquals(selectedItem, BorderlessTab) ? typeof(BorderlessGamePage) : null;
 }

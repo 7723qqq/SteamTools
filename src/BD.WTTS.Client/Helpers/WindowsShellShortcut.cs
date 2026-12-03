@@ -5,14 +5,10 @@ namespace BD.WTTS.Helpers;
 
 internal static partial class WindowsShellShortcut
 {
-    static readonly StrategyBasedComWrappers wrappers = new();
-
     public static void Create(string path, string target, string? arguments, string? description,
         string? hotkey, string? iconLocation, string? workingDirectory)
     {
-        var initialized = CoInitializeEx(0, 2 /* COINIT_APARTMENTTHREADED */);
-        if (initialized < 0 && initialized != unchecked((int)0x80010106) /* RPC_E_CHANGED_MODE */)
-            Marshal.ThrowExceptionForHR(initialized);
+        var initialized = ComUtility.CoInitializeApartmentThreaded();
 
         ComObject? shell = null;
         ComObject? shortcut = null;
@@ -20,9 +16,8 @@ internal static partial class WindowsShellShortcut
         {
             var classId = new Guid("72C24DD5-D70A-438B-8A42-98424B88AFB8");
             var interfaceId = new Guid("F935DC21-1CF0-11D0-ADB9-00C04FD58A0B");
-            Marshal.ThrowExceptionForHR(CoCreateInstance(in classId, 0, 1, in interfaceId, out var pointer));
-            shell = WrapOwnedPointer(pointer);
-            shortcut = WrapOwnedPointer(((IWshShellNative)(object)shell).CreateShortcut(path));
+            shell = ComUtility.CreateInstance(in classId, 1, in interfaceId);
+            shortcut = ComUtility.WrapOwnedPointer(((IWshShellNative)(object)shell).CreateShortcut(path));
             var link = (IWshShortcutNative)(object)shortcut;
             link.SetTargetPath(target);
             if (!string.IsNullOrEmpty(description)) link.SetDescription(description);
@@ -36,11 +31,42 @@ internal static partial class WindowsShellShortcut
         {
             shortcut?.FinalRelease();
             shell?.FinalRelease();
-            if (initialized >= 0) CoUninitialize();
+            ComUtility.CoUninitializeIfInitialized(initialized);
         }
     }
+}
 
-    static ComObject WrapOwnedPointer(nint pointer)
+/// <summary>
+/// 两个 COM 入口共用的线程初始化、实例创建与指针包装：
+/// <see cref="WindowsShellShortcut"/>（创建快捷方式）与 <c>SystemUtility</c>（以非提权方式启动进程）
+/// </summary>
+internal static partial class ComUtility
+{
+    static readonly StrategyBasedComWrappers wrappers = new();
+
+    /// <summary>
+    /// 在当前线程初始化 COM，返回值需原样传给 <see cref="CoUninitializeIfInitialized(int)"/>
+    /// </summary>
+    internal static int CoInitializeApartmentThreaded()
+    {
+        var initialized = CoInitializeEx(0, 2 /* COINIT_APARTMENTTHREADED */);
+        if (initialized < 0 && initialized != unchecked((int)0x80010106) /* RPC_E_CHANGED_MODE */)
+            Marshal.ThrowExceptionForHR(initialized);
+        return initialized;
+    }
+
+    internal static void CoUninitializeIfInitialized(int initialized)
+    {
+        if (initialized >= 0) CoUninitialize();
+    }
+
+    internal static ComObject CreateInstance(in Guid classId, uint context, in Guid interfaceId)
+    {
+        Marshal.ThrowExceptionForHR(CoCreateInstance(in classId, 0, context, in interfaceId, out var pointer));
+        return WrapOwnedPointer(pointer);
+    }
+
+    internal static ComObject WrapOwnedPointer(nint pointer)
     {
         try
         {

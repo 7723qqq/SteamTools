@@ -7,9 +7,6 @@ namespace BD.WTTS.Logging;
 /// </summary>
 public abstract class ClientLogger : ILogger
 {
-    static readonly string _messagePadding = new string(' ', 6);
-    static readonly string _newLineWithMessagePadding = Environment.NewLine + _messagePadding;
-
     protected readonly string name;
 
     public ClientLogger(string name) => this.name = name;
@@ -39,40 +36,10 @@ public abstract class ClientLogger : ILogger
     {
         var logBuilder = new StringBuilder();
 
-        CreateDefaultLogMessage(logBuilder, logName, eventId, message, exception);
+        Services.DefaultLogMessageFormatter.CreateDefaultLogMessage(logBuilder, logName, eventId, message, exception);
 
         var logMessage = logBuilder.ToString();
         WriteMessage(logLevel, logMessage);
-    }
-
-    static void CreateDefaultLogMessage(StringBuilder logBuilder, string logName, int eventId, string? message, Exception? exception)
-    {
-        // Example:
-        // INFO: ConsoleApp.Program[10]
-        //       Request received
-
-        // category and event id
-        logBuilder.Append(logName);
-        logBuilder.Append('[');
-        logBuilder.Append(eventId);
-        logBuilder.AppendLine("]");
-
-        if (!string.IsNullOrEmpty(message))
-        {
-            // message
-            logBuilder.Append(_messagePadding);
-
-            var len = logBuilder.Length;
-            logBuilder.AppendLine(message);
-            logBuilder.Replace(Environment.NewLine, _newLineWithMessagePadding, len, message.Length);
-        }
-
-        // Example:
-        // System.InvalidOperationException
-        //    at Namespace.Class.Function() in File:line X
-        if (exception != null)
-            // exception message
-            logBuilder.AppendLine(exception.ToString());
     }
 
     public abstract void WriteMessage(LogLevel logLevel, string message);

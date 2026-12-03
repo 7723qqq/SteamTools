@@ -1,5 +1,3 @@
-using Avalonia.Controls;
-using Avalonia.Interactivity;
 using ReactiveUI.Avalonia.Reactive;
 using BD.SteamClient.Models;
 
@@ -11,11 +9,5 @@ public partial class MainFramePage : ReactiveUserControl<IdleCardPageViewModel>
     {
         InitializeComponent();
         DataContext ??= new IdleCardPageViewModel();
-    }
-
-    protected override void OnLoaded(RoutedEventArgs e)
-    {
-        base.OnLoaded(e);
-
     }
 }

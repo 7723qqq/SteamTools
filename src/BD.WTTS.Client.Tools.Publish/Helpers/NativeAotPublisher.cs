@@ -149,22 +149,9 @@ static class NativeAotPublisher
 
     static string GetSigningPublisher(string thumbprint)
     {
-        if (thumbprint.Length != 40 || !thumbprint.All(Uri.IsHexDigit))
-            throw new ArgumentException("--sign-thumbprint must be a 40-character hexadecimal certificate thumbprint.");
-        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
-        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-        var matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
-        try
-        {
-            if (matches.Count != 1 || !matches[0].HasPrivateKey)
-                throw new InvalidOperationException("The signing certificate and its private key must be available in CurrentUser\\My.");
-            return matches[0].Subject;
-        }
-        finally
-        {
-            foreach (var certificate in matches)
-                certificate.Dispose();
-        }
+        string? publisher = null;
+        MSIXHelper.SignTool.WithSigningCertificate(thumbprint, certificate => publisher = certificate.Subject);
+        return publisher!;
     }
 
     static void BuildInstaller(string makensis, string root, string work, string output, string rid, AppPublishFileInfo[] files)

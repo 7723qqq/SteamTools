@@ -6,8 +6,11 @@ namespace BD.WTTS.UnitTest;
 /// <summary>
 /// 无边框窗口页的 <c>IsHasProcessExits</c>：既要判定"目标窗口所属进程仍存活且不是本进程"，
 /// 也不能在每次调用时泄漏一个 <c>Process.GetCurrentProcess()</c> 进程句柄。
-/// 链接的是生产源码 <c>BD.WTTS.Client.Plugins.GameTools/Extensions/HandleWindowExtensions.cs</c>，
-/// 显式以静态方法调用，避免与 BD.WTTS.Client 内 <c>BD.WTTS.Models.HandleWindowExtensions</c> 的同名扩展方法产生歧义。
+/// <para>
+/// 绑定的是生产程序集 BD.WTTS.Client 里的 <c>BD.WTTS.Models.HandleWindowExtensions</c>：
+/// GameTools 那份同名的源码副本已删除（QUAL27），本测试不再链接任何源码，
+/// 显式以静态方法调用，避免与扩展方法形式的调用产生歧义。
+/// </para>
 /// </summary>
 [NonParallelizable]
 public sealed class GM12HandleWindowExtensionsTest
@@ -80,6 +83,22 @@ public sealed class GM12HandleWindowExtensionsTest
     {
         using var current = Process.GetCurrentProcess();
         Assert.That(HandleWindowExtensions.IsHasProcessExits(Window(current, current.ProcessName)), Is.True);
+    }
+
+    /// <summary>
+    /// 被测类型必须来自生产程序集，而不是链接进测试工程的源码副本：
+    /// GameTools 的副本删除后，<c>BorderlessGamePageViewModel.KillWindow</c> 里的 <c>SelectWindow.Kill()</c>
+    /// 解析到的就是这份实现。
+    /// </summary>
+    [Test]
+    public void TheExtensionMethodsComeFromTheProductionAssembly()
+    {
+        var type = typeof(HandleWindowExtensions);
+        Assert.Multiple(() =>
+        {
+            Assert.That(type.Assembly, Is.SameAs(typeof(NativeWindowModel).Assembly));
+            Assert.That(type.Assembly, Is.Not.SameAs(typeof(GM12HandleWindowExtensionsTest).Assembly));
+        });
     }
 
     /// <summary>

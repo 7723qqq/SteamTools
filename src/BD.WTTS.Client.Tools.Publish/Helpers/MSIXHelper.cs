@@ -427,6 +427,19 @@ sign /a /fd SHA256 /f "{pfxFilePath}"{(string.IsNullOrEmpty(pwdS) ? null : $" /p
 
         internal static void ValidateSigningCertificate(string thumbprint, bool msix)
         {
+            WithSigningCertificate(thumbprint, certificate =>
+            {
+                if (msix && !string.Equals(certificate.Subject, MakeAppx.Publisher, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Use an MSIX certificate with subject '{MakeAppx.Publisher}'. Changing the Publisher would create a different package family and lose access to existing settings.");
+            });
+        }
+
+        /// <summary>
+        /// 校验指纹格式，并在 CurrentUser\My 中查找唯一的带私钥签名证书，
+        /// <c>NativeAotPublisher</c> 读取发布者时走同一条路径
+        /// </summary>
+        internal static void WithSigningCertificate(string thumbprint, Action<X509Certificate2> action)
+        {
             if (thumbprint.Length != 40 || !thumbprint.All(Uri.IsHexDigit))
                 throw new ArgumentException("--sign-thumbprint must be a 40-character hexadecimal certificate thumbprint.");
             using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
@@ -436,8 +449,7 @@ sign /a /fd SHA256 /f "{pfxFilePath}"{(string.IsNullOrEmpty(pwdS) ? null : $" /p
             {
                 if (matches.Count != 1 || !matches[0].HasPrivateKey)
                     throw new InvalidOperationException("The signing certificate and its private key must be available in CurrentUser\\My.");
-                if (msix && !string.Equals(matches[0].Subject, MakeAppx.Publisher, StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Use an MSIX certificate with subject '{MakeAppx.Publisher}'. Changing the Publisher would create a different package family and lose access to existing settings.");
+                action(matches[0]);
             }
             finally
             {
