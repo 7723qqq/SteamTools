@@ -372,24 +372,54 @@ internal partial class NetworkTestService : INetworkTestService
         if (string.Equals(dnsServerIp, "System Default", StringComparison.OrdinalIgnoreCase) &&
             ProxySettings.ProxyModeValue is ProxyMode.Hosts or ProxyMode.DNSIntercept)
         {
-            // In these modes the proxy itself must avoid system hosts/interception.
-            foreach (var safeServer in IDnsAnalysisService.DNS_Dnspods)
-            {
-                try
-                {
-                    var result = await TestDNSAsync(testDomain, safeServer.ToString(), dnsServerPort, dnsRecordType, cancellationToken);
-                    if (result.Address.Length > 0)
-                        return result;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception) { }
-            }
-            return (0, Array.Empty<IPAddress>());
+            return await TestDnsWithSafeServersAsync(testDomain, dnsServerPort, dnsRecordType, cancellationToken);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         Stopwatch watch = Stopwatch.StartNew();
+        return await QueryDnsAsync(testDomain, dnsServerIp, dnsServerPort, dnsRecordType, watch, timeout);
+    }
+
+    /// <summary>
+    /// Hosts / DNSIntercept 模式下代理自身必须避开系统 hosts 与拦截，改用内置的安全 DNS 服务器
+    /// </summary>
+    async Task<(long DelayMs, IPAddress[] Address)> TestDnsWithSafeServersAsync(
+        string testDomain,
+        int dnsServerPort,
+        DnsQueryAnswerRecord.DnsRecordType dnsRecordType,
+        CancellationToken cancellationToken)
+    {
+        // In these modes the proxy itself must avoid system hosts/interception.
+        foreach (var safeServer in IDnsAnalysisService.DNS_Dnspods)
+        {
+            try
+            {
+                var result = await TestDNSAsync(testDomain, safeServer.ToString(), dnsServerPort, dnsRecordType, cancellationToken);
+                if (result.Address.Length > 0)
+                    return result;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception) { }
+        }
+        return (0, Array.Empty<IPAddress>());
+    }
+
+    /// <summary>
+    /// 按 DNS 服务器查询：系统默认走系统解析，其余走 UDP 报文
+    /// </summary>
+    /// <remarks>
+    /// 传入 <see cref="CancellationTokenSource"/> 本身而不是它的 <c>Token</c>，保持语句与拆分前逐字一致；
+    /// <c>timeout</c> 的释放仍由调用方负责。
+    /// </remarks>
+    static async Task<(long DelayMs, IPAddress[] Address)> QueryDnsAsync(
+        string testDomain,
+        string dnsServerIp,
+        int dnsServerPort,
+        DnsQueryAnswerRecord.DnsRecordType dnsRecordType,
+        Stopwatch watch,
+        CancellationTokenSource timeout)
+    {
         // 与上方判断保持一致（忽略大小写），否则 "system default" 会被当作 IP 解析并抛出 FormatException
         if (string.Equals(dnsServerIp, "System Default", StringComparison.OrdinalIgnoreCase))
         {
@@ -510,59 +540,75 @@ internal partial class NetworkTestService : INetworkTestService
                 if (dataLength < 0 || position + dataLength > response.Length)
                     throw new FormatException("DNS answer record payload exceeds packet length.");
 
-                if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.A && dataLength == 4) // Type A (IPv4)
-                {
-                    answers.Add(
-                            new DnsQueryAnswerRecord.A(
-                                    parsedName!,
-                                    (DnsQueryAnswerRecord.DnsRecordType)@type,
-                                    ttl,
-                                    new IPAddress(response.AsSpan(position, 4))
-                                )
-                        );
-                }
-                else if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.AAAA && dataLength == 16) // Type AAAA (IPv6)
-                {
-                    answers.Add(
-                          new DnsQueryAnswerRecord.AAAA(
-                                  parsedName!,
-                                  (DnsQueryAnswerRecord.DnsRecordType)@type,
-                                  ttl,
-                                  new IPAddress(response.AsSpan(position, 16))
-                              )
-                      );
-                }
-                else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.CNAME)
-                {
-                    ParseName(response, position, out var parsedCName);
-
-                    if (string.IsNullOrEmpty(parsedCName))
-                    {
-                        Log.Error(nameof(NetworkTestService), $"解析 DNS CName字段异常 name :{parsedName}, data length :{dataLength}");
-                        position += dataLength;
-                        continue;
-                    }
-
-                    answers.Add(
-                            new DnsQueryAnswerRecord.CName(
-                                  parsedName!,
-                                  (DnsQueryAnswerRecord.DnsRecordType)@type,
-                                  ttl,
-                                  parsedCName!
-                                )
-                            );
-                }
-                else
-                {
-                    Log.Error(nameof(NetworkTestService), $"未支持的 DNS响应记录 type :{@type} ,class :{@class} name :{parsedName}, data length :{dataLength}");
-                    position += dataLength;
-                    continue;
-                }
-
+                AddAnswerRecord(response, position, answers, parsedName, @type, @class, ttl, dataLength);
                 position += dataLength;
             }
 
             return position;
+        }
+
+        /// <summary>
+        /// 按记录类型把一条回答记录加入结果；不支持的类型只记日志
+        /// </summary>
+        /// <remarks>
+        /// 拆分前每个分支都是 <c>position += dataLength; continue;</c>，现在统一由调用方在
+        /// <see cref="ParseRecords"/> 里推进 <paramref name="position"/>，语义不变。
+        /// </remarks>
+        private static void AddAnswerRecord(
+            byte[] response,
+            int position,
+            List<DnsQueryAnswerRecord> answers,
+            string? parsedName,
+            int @type,
+            int @class,
+            long ttl,
+            int dataLength)
+        {
+            if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.A && dataLength == 4) // Type A (IPv4)
+            {
+                answers.Add(
+                        new DnsQueryAnswerRecord.A(
+                                parsedName!,
+                                (DnsQueryAnswerRecord.DnsRecordType)@type,
+                                ttl,
+                                new IPAddress(response.AsSpan(position, 4))
+                            )
+                    );
+            }
+            else if (@type == (int)DnsQueryAnswerRecord.DnsRecordType.AAAA && dataLength == 16) // Type AAAA (IPv6)
+            {
+                answers.Add(
+                      new DnsQueryAnswerRecord.AAAA(
+                              parsedName!,
+                              (DnsQueryAnswerRecord.DnsRecordType)@type,
+                              ttl,
+                              new IPAddress(response.AsSpan(position, 16))
+                          )
+                  );
+            }
+            else if (type == (int)DnsQueryAnswerRecord.DnsRecordType.CNAME)
+            {
+                ParseName(response, position, out var parsedCName);
+
+                if (string.IsNullOrEmpty(parsedCName))
+                {
+                    Log.Error(nameof(NetworkTestService), $"解析 DNS CName字段异常 name :{parsedName}, data length :{dataLength}");
+                    return;
+                }
+
+                answers.Add(
+                        new DnsQueryAnswerRecord.CName(
+                              parsedName!,
+                              (DnsQueryAnswerRecord.DnsRecordType)@type,
+                              ttl,
+                              parsedCName!
+                            )
+                        );
+            }
+            else
+            {
+                Log.Error(nameof(NetworkTestService), $"未支持的 DNS响应记录 type :{@type} ,class :{@class} name :{parsedName}, data length :{dataLength}");
+            }
         }
 
         private static int ParseName(byte[] response, int position, out string? name)
@@ -601,15 +647,7 @@ internal partial class NetworkTestService : INetworkTestService
                 }
                 else
                 {
-                    position++;
-                    if (position + labelLen > response.Length)
-                        throw new FormatException("DNS label exceeds packet length.");
-                    nameBuilder.Append(Encoding.ASCII.GetString(response, position, labelLen));
-                    position += labelLen;
-                    if (position < response.Length && response[position] != 0)
-                    {
-                        nameBuilder.Append('.');
-                    }
+                    position = AppendLabel(response, position, labelLen, nameBuilder);
                 }
             }
 
@@ -623,6 +661,23 @@ internal partial class NetworkTestService : INetworkTestService
             }
 
             name = nameBuilder.ToString();
+            return position;
+        }
+
+        /// <summary>
+        /// 追加一个域名标签，并在后面不是结束符时补上分隔点
+        /// </summary>
+        private static int AppendLabel(byte[] response, int position, int labelLen, StringBuilder nameBuilder)
+        {
+            position++;
+            if (position + labelLen > response.Length)
+                throw new FormatException("DNS label exceeds packet length.");
+            nameBuilder.Append(Encoding.ASCII.GetString(response, position, labelLen));
+            position += labelLen;
+            if (position < response.Length && response[position] != 0)
+            {
+                nameBuilder.Append('.');
+            }
             return position;
         }
 
@@ -716,60 +771,60 @@ internal partial class NetworkTestService : INetworkTestService
             ];
 
             BuildQueryHeader(queryId, dnsQuery);
-            BuildBody(domainName, dnsQuery);
+            BuildBody(domainName, dnsQuery, type);
 
             return dnsQuery;
+        }
 
-            void BuildQueryHeader(ushort queryId, byte[] query)
+        private static void BuildQueryHeader(ushort queryId, byte[] query)
+        {
+            // 查询 ID 是一个 16 位（2 字节）的字段。
+            // 为了将这个 16 位的整数值分配到字节数组 dnsQuery 的两个字节中，
+            // 我们需要将其高 8 位和低 8 位分别存储在数组的第一个和第二个字节中
+            query[0] = (byte)(queryId >> 8);
+            query[1] = (byte)(queryId & 0xFF);
+
+            // 标志字段（Flags） 2 - 3 包含各种控制标志
+            // 如查询/响应（QR）、操作码（Opcode）、授权回答（AA）、截断（TC）、递归期望（RD）、递归可用（RA）等
+            query[2] = 0x01;
+
+            // 问题计数（QDCOUNT）4 - 5 表示查询问题部分的数量
+            query[5] = 0x01;
+
+            // 其他查询报文中通常为 0
+            // 回答记录计数（ANCOUNT),授权记录计数（NSCOUNT）,附加记录计数（ARCOUNT）
+        }
+
+        private static void BuildBody(string domainName, byte[] query, DnsQueryAnswerRecord.DnsRecordType type)
+        {
+            // 获取域名组成部分 因为后面要根据部分长度和内容填充结果
+            string[] domainParts = domainName.Split('.');
+
+            int currentPosition = 12;
+
+            // 根据 dns 查询报文 每一部分开始都要填充这一部分的长度
+            foreach (var domainPart in domainParts)
             {
-                // 查询 ID 是一个 16 位（2 字节）的字段。
-                // 为了将这个 16 位的整数值分配到字节数组 dnsQuery 的两个字节中，
-                // 我们需要将其高 8 位和低 8 位分别存储在数组的第一个和第二个字节中
-                query[0] = (byte)(queryId >> 8);
-                query[1] = (byte)(queryId & 0xFF);
+                // 标志当前 part 的长度
+                query[currentPosition++] = (byte)domainPart.Length;
 
-                // 标志字段（Flags） 2 - 3 包含各种控制标志
-                // 如查询/响应（QR）、操作码（Opcode）、授权回答（AA）、截断（TC）、递归期望（RD）、递归可用（RA）等
-                query[2] = 0x01;
+                // 获取填充的字节
+                var fillBytes = Encoding.ASCII.GetBytes(domainPart);
 
-                // 问题计数（QDCOUNT）4 - 5 表示查询问题部分的数量
-                query[5] = 0x01;
+                // 移动到当前查询体中
+                fillBytes.CopyTo(query, currentPosition);
 
-                // 其他查询报文中通常为 0
-                // 回答记录计数（ANCOUNT),授权记录计数（NSCOUNT）,附加记录计数（ARCOUNT）
+                // 移动当前填充开始位置
+                currentPosition += fillBytes.Length;
             }
+            // 0 表示域名结束
+            query[currentPosition++] = 0x00;
 
-            void BuildBody(string domainName, byte[] query)
-            {
-                // 获取域名组成部分 因为后面要根据部分长度和内容填充结果
-                string[] domainParts = domainName.Split('.');
-
-                int currentPosition = 12;
-
-                // 根据 dns 查询报文 每一部分开始都要填充这一部分的长度
-                foreach (var domainPart in domainParts)
-                {
-                    // 标志当前 part 的长度
-                    query[currentPosition++] = (byte)domainPart.Length;
-
-                    // 获取填充的字节
-                    var fillBytes = Encoding.ASCII.GetBytes(domainPart);
-
-                    // 移动到当前查询体中
-                    fillBytes.CopyTo(query, currentPosition);
-
-                    // 移动当前填充开始位置
-                    currentPosition += fillBytes.Length;
-                }
-                // 0 表示域名结束
-                query[currentPosition++] = 0x00;
-
-                // 填充 查询类型和查询类字段
-                query[currentPosition++] = 0x00;
-                query[currentPosition++] = (byte)type;  // 表示查询类型为 A 记录（IPv4 地址）。
-                query[currentPosition++] = 0x00;
-                query[currentPosition++] = 0x01;  // 表示查询类为 IN（Internet 类）。
-            }
+            // 填充 查询类型和查询类字段
+            query[currentPosition++] = 0x00;
+            query[currentPosition++] = (byte)type;  // 表示查询类型为 A 记录（IPv4 地址）。
+            query[currentPosition++] = 0x00;
+            query[currentPosition++] = 0x01;  // 表示查询类为 IN（Internet 类）。
         }
 
         public static implicit operator byte[](DnsQueryUdpRequest data)
@@ -963,30 +1018,38 @@ internal partial class NetworkTestService : INetworkTestService
                 // byte 数组支持
                 else if (reader.TokenType == JsonTokenType.StartArray)
                 {
-                    List<byte> bytes = new List<byte>();
-
-                    while (reader.Read())
-                    {
-                        if (reader.TokenType == JsonTokenType.EndArray)
-                            break;
-
-                        if (reader.TokenType == JsonTokenType.Number)
-                        {
-                            bytes.Add((byte)reader.GetInt32());
-                        }
-                        else if (reader.TokenType == JsonTokenType.String)
-                        {
-                            if (byte.TryParse(reader.GetString(), out byte byteValue))
-                            {
-                                bytes.Add(byteValue);
-                            }
-                        }
-                    }
-
-                    result = bytes.Count == 4 || bytes.Count == 16 ? new IPAddress(bytes.ToArray()) : default;
+                    result = ReadAddressFromArray(ref reader);
                 }
 
                 return result;
+            }
+
+            /// <summary>
+            /// 解析 byte 数组形式的地址；长度既不是 4 也不是 16 时返回 <see langword="null"/>
+            /// </summary>
+            static IPAddress? ReadAddressFromArray(ref Utf8JsonReader reader)
+            {
+                List<byte> bytes = new List<byte>();
+
+                while (reader.Read())
+                {
+                    if (reader.TokenType == JsonTokenType.EndArray)
+                        break;
+
+                    if (reader.TokenType == JsonTokenType.Number)
+                    {
+                        bytes.Add((byte)reader.GetInt32());
+                    }
+                    else if (reader.TokenType == JsonTokenType.String)
+                    {
+                        if (byte.TryParse(reader.GetString(), out byte byteValue))
+                        {
+                            bytes.Add(byteValue);
+                        }
+                    }
+                }
+
+                return bytes.Count == 4 || bytes.Count == 16 ? new IPAddress(bytes.ToArray()) : default;
             }
 
             public override void Write(Utf8JsonWriter writer, IPAddress value, SystemTextJsonSerializerOptions options)
