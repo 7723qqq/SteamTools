@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -347,14 +350,45 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
             return false;
 
         var path = platform.ExePath;
-        // 与 Basic 平台一致只确认一次；原先的第二个确认框（是否同时删除本地 Steam 缓存数据）
-        // 点「取消」仍然会删除账号，这里不再询问，也不再删除缓存数据
-        var result = await MessageBox.ShowAsync(Strings.UserChange_DeleteUserTip, button: MessageBox.Button.OKCancel);
+        // 与 Basic 平台一致只确认一次：原先的第二个确认框（是否同时删除本地 Steam 缓存数据）点「取消」
+        // 仍然会删除账号，这里把「是否同时删除缓存数据」降级为同一个对话框里的复选框（默认不勾选，
+        // 与原先第二个确认框默认取消一致），取消仍然等于什么都不删除。
+        // 复选框文案复用现有资源 Strings.UserChange_DeleteUserDataTip，没有新增任何 Strings.resx 条目；
+        // 该文案点名了会被删除的内容（游戏配置文件与创意工坊文件），但没有明说删除不可恢复，
+        // 后续由 M43 补一条正式资源串说明这一点。
+        var deleteUserData = new CheckBox
+        {
+            Content = Strings.UserChange_DeleteUserDataTip,
+            IsChecked = false,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        var content = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = Strings.UserChange_DeleteUserTip,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                deleteUserData,
+            },
+        };
+        var confirmed = await IWindowManager.Instance.ShowTaskDialogAsync(
+            new MessageBoxWindowViewModel(),
+            AssemblyInfo.Trademark,
+            pageContent: content,
+            isDialog: false,
+            isCancelButton: true);
+
+        // 勾选状态在确认判定之前读出，但只有确认通过才会被使用
+        var isDeleteUserData = deleteUserData.IsChecked == true;
+        var result = confirmed ? MessageBox.Result.OK : MessageBox.Result.Cancel;
         if (!ShouldDeleteAccount(result, path, platform.ExePath))
             return false;
 
-        // 只移除 loginusers.vdf 里的账号记录，保留 userdata/<id32>（游戏配置与创意工坊文件）
-        steamService.DeleteLocalUserData(steamAccount.SteamUser, false);
+        // 默认只移除 loginusers.vdf 里的账号记录；勾选时连同 userdata/<id32>（游戏配置与创意工坊文件）一起删除
+        steamService.DeleteLocalUserData(steamAccount.SteamUser, isDeleteUserData);
 
         platform.Accounts?.Remove(account);
         var id = steamAccount.SteamUser.SteamId64;
