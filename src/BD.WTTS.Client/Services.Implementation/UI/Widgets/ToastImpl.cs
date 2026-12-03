@@ -39,10 +39,22 @@ internal sealed class ToastImpl : ToastBaseImpl
 /// <b>定位：best-effort 纵深防御，不是保证。</b>
 /// 权威防线是"不要把 <c>ex.ToString()</c> / <c>StackTrace</c> 传给 <c>Toast.Show</c> / <c>MessageBox.Show*</c>"；
 /// 这里的正则只能覆盖已知的运行时帧形态，遇到新的帧形态仍可能漏判（漏判时只会残留方法名与路径，不会让提示消失）。
-/// 消毒今天并非不可达：<c>ProxyService.Operate.cs</c> 会把 <c>Exception?.ToString()</c> 放进
-/// <c>OperateProxyServiceResult.Error</c> 并由 <c>Toast.Show</c> 显示，
-/// <c>AcceleratorPageViewModel.cs</c>（LINUX）会 <c>MessageBox.Show(string.Format(..., e))</c>，
-/// 这两处都在本任务 scope 之外。
+/// </para>
+/// <para>
+/// <b>已知的整条堆栈调用点都已修掉</b>——<c>src/</c> 内把异常对象直接交给 <c>string.Format</c> / 字符串插值
+/// 再送进 <c>Toast.Show</c> / <c>MessageBox.Show*</c> 的写法：
+/// <c>AcceleratorPageViewModel.cs</c>（LINUX 环境检查，UX29）与
+/// <c>LinuxPlatformServiceImpl.Certificate.cs</c>（证书检测 / 安装 / 删除，UX37）现在都先
+/// <c>Log.Error</c> 写完整异常，再只把 <see cref="Exception.Message"/> 交给显示层；
+/// <c>ProxyService.Operate.cs</c> 的 <c>OperateProxyServiceResult</c> 也不再把 <c>Exception?.ToString()</c>
+/// 放进 <c>Error</c>（改为 <c>exception.Message</c>，异常对象走 <c>LogAndShowT</c>）。
+/// </para>
+/// <para>
+/// 消毒仍然会被用到：<c>LogAndShow</c> / <c>LogAndShowT</c>（<c>ref/Common</c>，只读）在调用方没传 msg 时
+/// 会把 <c>"{memberName} Error"</c> 写成首行，并逐级拼各级 <see cref="Exception.Message"/>（不含堆栈），
+/// 消息里还可能带路径，因此首行前缀剥离、路径脱敏与长度封顶仍在此处生效。
+/// 源码守卫（UX37）只能扫到调用点里的直接写法，看不到"先把文本存进变量再传给显示层"的间接形态，
+/// 所以上面那条权威防线仍然要靠调用点自觉。
 /// </para>
 /// </remarks>
 public static class DisplayLayerHelper
