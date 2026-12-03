@@ -35,6 +35,15 @@ internal sealed class ToastImpl : ToastBaseImpl
 /// <c>"{memberName} Error"</c> 方法名前缀、异常类型名前缀与内部路径，并对长度封顶。
 /// 完整详情仍由调用方写入日志，用户可行动的首行文本与错误码保留。
 /// </para>
+/// <para>
+/// <b>定位：best-effort 纵深防御，不是保证。</b>
+/// 权威防线是"不要把 <c>ex.ToString()</c> / <c>StackTrace</c> 传给 <c>Toast.Show</c> / <c>MessageBox.Show*</c>"；
+/// 这里的正则只能覆盖已知的运行时帧形态，遇到新的帧形态仍可能漏判（漏判时只会残留方法名与路径，不会让提示消失）。
+/// 消毒今天并非不可达：<c>ProxyService.Operate.cs</c> 会把 <c>Exception?.ToString()</c> 放进
+/// <c>OperateProxyServiceResult.Error</c> 并由 <c>Toast.Show</c> 显示，
+/// <c>AcceleratorPageViewModel.cs</c>（LINUX）会 <c>MessageBox.Show(string.Format(..., e))</c>，
+/// 这两处都在本任务 scope 之外。
+/// </para>
 /// </remarks>
 public static class DisplayLayerHelper
 {
@@ -63,11 +72,13 @@ public static class DisplayLayerHelper
     /// </summary>
     /// <remarks>
     /// 标识符允许 <c>&lt;Module&gt;</c>、<c>&lt;&lt;Main&gt;$&gt;g__Local|0_1</c> 这类编译器生成的名字，
+    /// 允许多个泛型实参（<c>ForWorker[TLocal,TInt]</c>、<c>ThreeArgs[T1,T2,T3]</c>），
     /// 并允许 <c>at async Task Foo.Bar()</c> 这种带修饰符与返回类型的形态；
     /// 最后一个标识符必须紧跟 <c>(</c>（真实帧从不带空格），
-    /// 避免把 <c>at Home (please check the cable)</c> 这类非堆栈英文提示整条删掉。
+    /// 避免把 <c>at Home (please check the cable)</c>、<c>at Home, (please check the cable)</c>
+    /// 这类非堆栈英文提示整条删掉。
     /// </remarks>
-    static readonly Regex stackFrameRegex = new(@"^(?:--->\s*)?at\s+(?:[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\s+)*[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\(", RegexOptions.Compiled);
+    static readonly Regex stackFrameRegex = new(@"^(?:--->\s*)?at\s+(?:[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|,]*\s+)*[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|,]*\(", RegexOptions.Compiled);
     /// <summary>
     /// 堆栈分隔行：<c>--- End of stack trace ---</c>、<c>--- End of inner exception stack trace ---</c>
     /// 与异常跨越 <c>ExceptionDispatchInfo</c> 重抛 / <c>Task.Run</c> 续体时的

@@ -123,6 +123,113 @@ public sealed class UX21DisplayLayerTest
         => Assert.That(DisplayLayerHelper.SanitizeText($"启动失败\n{frame}"), Is.EqualTo("启动失败"), frame);
 
     /// <summary>
+    /// 真实帧形态清单：以后新增形态只需往清单里加一行。
+    /// 覆盖多泛型实参、Parallel worker、本地函数 / 顶层语句、<c>&lt;Module&gt;</c>、async 前缀与返回类型、
+    /// lambda、泛型方法与泛型类型、嵌套异常、线程池拼接帧、反射、构造 / 静态构造、迭代器、取消。
+    /// </summary>
+    static IEnumerable<string> RealFrameLines()
+    {
+        // 多泛型实参（第 4 轮审查点名：标识符字符集此前不含逗号，整帧漏判）
+        yield return "   at Probe3Generic.TwoArgs[T1,T2]()";
+        yield return "   at Probe3Generic.ThreeArgs[T1,T2,T3]()";
+        yield return "   at System.Threading.Tasks.Parallel.ForWorker[TLocal,TInt](System.Int32, System.Int32, System.Func`2)";
+        yield return "   at System.Threading.Tasks.Parallel.ForEachWorker[TSource,TLocal](TSource, System.Func`2, System.Action`2)";
+        // 本地函数 / 顶层语句
+        yield return "   at Program.<<Main>$>g__ThrowAsync|0_1() in C:\\src\\Program.cs:line 8";
+        yield return "   at BD.WTTS.UnitTest.UX21DisplayLayerTest.<ThrowFromLocalFunction>g__Throw|33_0() in D:\\src\\Foo.cs:line 411";
+        // 编译器生成类型
+        yield return "   at <Module>.BD.WTTS.Foo.Bar()";
+        yield return "   at <PrivateImplementationDetails>.BD.WTTS.Foo.Bar()";
+        // async 前缀与返回类型
+        yield return "   at async Task BD.WTTS.Foo.Bar()";
+        yield return "   at async System.Threading.Tasks.Task<System.Int32> BD.WTTS.Foo.Bar()";
+        // lambda
+        yield return "   at BD.WTTS.Foo.<>c__DisplayClass0_0.<Bar>b__0()";
+        yield return "   at BD.WTTS.Foo.<>c.<Bar>b__0_0()";
+        // 泛型方法 / 泛型类型
+        yield return "   at BD.WTTS.Foo.Bar[T](T arg)";
+        yield return "   at System.Threading.Tasks.Task`1.InnerInvoke()";
+        // 嵌套 / 内部异常
+        yield return "   at BD.WTTS.Foo.Inner() in C:\\src\\Foo.cs:line 12";
+        yield return "   at BD.WTTS.Foo.Outer() in C:\\src\\Foo.cs:line 20";
+        // 线程池拼接帧
+        yield return "   at System.Threading.ExecutionContext.RunFromThreadPoolDispatchLoop(Thread threadPoolThread, ExecutionContext executionContext, ContextCallback callback, Object state)";
+        yield return "   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)";
+        // 反射
+        yield return "   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)";
+        yield return "   at System.Reflection.MethodBase.Invoke(Object obj, Object[] parameters)";
+        // 构造 / 静态构造 / 迭代器 / 取消
+        yield return "   at BD.WTTS.Foo..ctor(System.String name)";
+        yield return "   at BD.WTTS.Foo..cctor()";
+        yield return "   at BD.WTTS.Foo.<GetEnumerator>d__0.MoveNext()";
+        yield return "   at System.Threading.CancellationToken.ThrowOperationCanceledException()";
+        yield return "   at System.Threading.Tasks.Task.ThrowIfExceptional(Boolean includeTaskCanceledExceptions)";
+        // 异常分发与 await
+        yield return "   at System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw()";
+        yield return "   at System.Runtime.CompilerServices.TaskAwaiter.ThrowForNonSuccess(System.Threading.Tasks.Task task)";
+    }
+
+    /// <summary>
+    /// .NET 11 的三种堆栈分隔行
+    /// </summary>
+    static IEnumerable<string> RealStackSeparatorLines()
+    {
+        yield return "--- End of stack trace ---";
+        yield return "--- End of inner exception stack trace ---";
+        yield return "--- End of stack trace from previous location ---";
+    }
+
+    [TestCaseSource(nameof(RealFrameLines))]
+    public void RealFrameLinesAreStripped(string frame)
+        => Assert.That(DisplayLayerHelper.SanitizeText($"启动失败\n{frame}"), Is.EqualTo("启动失败"), frame);
+
+    [TestCaseSource(nameof(RealStackSeparatorLines))]
+    public void RealStackSeparatorLinesAreStripped(string separator)
+        => Assert.That(DisplayLayerHelper.SanitizeText($"启动失败\n{separator}"), Is.EqualTo("启动失败"), separator);
+
+    /// <summary>
+    /// 非堆栈句子清单（含含逗号变体）：标识符与 <c>(</c> 之间有空白、或行首不是标识符时必须原样保留。
+    /// </summary>
+    static IEnumerable<string> NonStackSentences()
+    {
+        yield return "at Home (please check the cable)";
+        yield return "at Home, (please check the cable)";
+        yield return "at least, one (a, b) is required";
+        yield return "at 1,2 (units)";
+        yield return "at Home,Bar (x)";
+        yield return "at 3pm (please come)";
+        yield return "at most (3) items";
+        yield return "at 10:00 (UTC) start";
+        yield return "at work (not home) is fine";
+        yield return "at Home （请检查电缆）";
+        yield return "在 Home (请检查电缆)";
+        yield return "请在 Home (主目录) 下操作";
+    }
+
+    [TestCaseSource(nameof(NonStackSentences))]
+    public void NonStackSentencesAreKept(string sentence)
+        => Assert.That(DisplayLayerHelper.SanitizeText(sentence), Is.EqualTo(sentence), sentence);
+
+    /// <summary>
+    /// 非空输入不变式清单：消毒不得让提示消失（否则 Toast 静默消失、确认类对话框被当成取消）
+    /// </summary>
+    static IEnumerable<string> NonEmptyInputs()
+    {
+        yield return "   at Foo.Bar()\n   at Baz.Qux()";
+        yield return "   at Probe3Generic.TwoArgs[T1,T2]()\n   at Probe3Generic.ThreeArgs[T1,T2,T3]()";
+        yield return "--- End of stack trace from previous location ---";
+        yield return "System.Exception: \n   at Foo.Bar()";
+        yield return "System.ArgumentException";
+        yield return "   ";
+        yield return "\n\n";
+        yield return "启动失败";
+    }
+
+    [TestCaseSource(nameof(NonEmptyInputs))]
+    public void NonEmptyInputsNeverBecomeEmpty(string text)
+        => Assert.That(DisplayLayerHelper.SanitizeText(text), Is.Not.Empty, text);
+
+    /// <summary>
     /// 异常跨越 <c>ExceptionDispatchInfo</c> 重抛 / <c>Task.Run</c> 续体时，.NET 还会输出第三种分隔行
     /// <c>--- End of stack trace from previous location ---</c>，必须与另外两种分隔行一起剥离。
     /// 先断言原始文本确实含有该分隔行，避免用例给出假信心。
