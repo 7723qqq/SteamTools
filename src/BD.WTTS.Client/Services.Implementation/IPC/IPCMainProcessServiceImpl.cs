@@ -355,83 +355,9 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
 
             if (peer != null)
             {
-                var peerHashCode = peer.GetHashCode();
-                if (peerHashCodes.TryAdd(peerHashCode, 0)) // peer 委托避免重复 +=
+                if (peerHashCodes.TryAdd(peer.GetHashCode(), 0)) // peer 委托避免重复 +=
                 {
-#if DEBUG
-                    peer.MessageReceived += (_, e) =>
-                    {
-
-                    };
-                    peer.PeerReconnected += (_, _) =>
-                    {
-#if DEBUG
-                        logger.LogError("断开重连 {peerName}", peer.PeerName);
-#endif
-                    };
-#endif
-
-                    peer.PeerConnectionBroken += async (_, _) =>
-                    {
-                        if (disposedValue || ipcProvider == null)
-                            return; // 被释放或者 ipc 提供者为 null 则跳过
-                        var restartGate = restartLocks.GetOrAdd(moduleName, static _ => new SemaphoreSlim(1, 1));
-                        if (!await restartGate.WaitAsync(0))
-                            return;
-                        try
-                        {
-#if DEBUG
-                            logger.LogError("连接断开 {peerName}", peer.PeerName);
-#endif
-                            if (subProcesses.TryRemove(moduleName, out var subProcess))
-                            {
-                                try
-                                {
-                                    if (!subProcess.HasExited)
-                                    {
-                                        using var waitCts = new CancellationTokenSource(3700);
-                                        try
-                                        {
-                                            await subProcess.WaitForExitAsync(waitCts.Token);
-                                        }
-                                        catch (OperationCanceledException)
-                                        {
-                                            // 等待超时属于预期，继续走下面的强制结束流程
-                                        }
-                                        if (!subProcess.HasExited)
-                                        {
-                                            try
-                                            {
-                                                subProcess.KillEntireProcessTree();
-                                            }
-                                            catch
-                                            {
-                                                // 进程可能已退出或无权结束，忽略后仍会重新拉起该模块
-                                            }
-                                        }
-                                    }
-                                }
-                                finally
-                                {
-                                    subProcess.Dispose();
-                                }
-                            }
-
-                            if (!disposedValue && ipcProvider != null && startSubProcesses.TryGetValue(moduleName, out var startSubProcess))
-                            {
-                                // 连接断开时重新启动进程
-                                await startSubProcess.Invoke(this);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            logger.LogError(ex, "PeerConnectionBroken restart failed, moduleName: {moduleName}.", moduleName);
-                        }
-                        finally
-                        {
-                            restartGate.Release();
-                        }
-                    };
+                    AttachPeerEventHandlers(peer, moduleName);
                 }
 
                 var s = ipcProvider.CreateIpcProxy<T>(peer);
@@ -447,6 +373,100 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
         }
 
         return default;
+    }
+
+    /// <summary>
+    /// 订阅对端事件，连接断开时负责重新拉起该模块
+    /// </summary>
+    void AttachPeerEventHandlers(PeerProxy peer, string moduleName)
+    {
+#if DEBUG
+        peer.MessageReceived += (_, e) =>
+        {
+
+        };
+        peer.PeerReconnected += (_, _) =>
+        {
+#if DEBUG
+            logger.LogError("断开重连 {peerName}", peer.PeerName);
+#endif
+        };
+#endif
+
+        peer.PeerConnectionBroken += async (_, _) => await OnPeerConnectionBrokenAsync(peer, moduleName);
+    }
+
+    /// <summary>
+    /// 连接断开时结束旧子进程并重新拉起该模块
+    /// </summary>
+    async Task OnPeerConnectionBrokenAsync(PeerProxy peer, string moduleName)
+    {
+        if (disposedValue || ipcProvider == null)
+            return; // 被释放或者 ipc 提供者为 null 则跳过
+        var restartGate = restartLocks.GetOrAdd(moduleName, static _ => new SemaphoreSlim(1, 1));
+        if (!await restartGate.WaitAsync(0))
+            return;
+        try
+        {
+#if DEBUG
+            logger.LogError("连接断开 {peerName}", peer.PeerName);
+#endif
+            if (subProcesses.TryRemove(moduleName, out var subProcess))
+            {
+                await StopSubProcessAsync(subProcess);
+            }
+
+            if (!disposedValue && ipcProvider != null && startSubProcesses.TryGetValue(moduleName, out var startSubProcess))
+            {
+                // 连接断开时重新启动进程
+                await startSubProcess.Invoke(this);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "PeerConnectionBroken restart failed, moduleName: {moduleName}.", moduleName);
+        }
+        finally
+        {
+            restartGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 结束已断开的子进程：先等待退出，超时后强制结束整个进程树，最后释放句柄
+    /// </summary>
+    static async Task StopSubProcessAsync(Process subProcess)
+    {
+        try
+        {
+            if (!subProcess.HasExited)
+            {
+                using var waitCts = new CancellationTokenSource(3700);
+                try
+                {
+                    await subProcess.WaitForExitAsync(waitCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 等待超时属于预期，继续走下面的强制结束流程
+                }
+                if (!subProcess.HasExited)
+                {
+                    try
+                    {
+                        subProcess.KillEntireProcessTree();
+                    }
+                    catch
+                    {
+                        // 进程可能已退出或无权结束，忽略后仍会重新拉起该模块
+                    }
+                }
+            }
+        }
+        finally
+        {
+            subProcess.Dispose();
+        }
     }
 
     async Task<(bool result, string moduleName)> ExitModuleCoreAsync(string moduleName)

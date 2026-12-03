@@ -445,14 +445,8 @@ internal sealed class HostsFileServiceImpl
 
             try
             {
-                var has_hosts = hosts.Any_Nullable();
-                if (isUpdateOrRemove && !has_hosts) throw new InvalidOperationException();
-
-                StringBuilder stringBuilder = new();
-                HashSet<string> markLength = new(); // mark 标志
-                Dictionary<string, string> insert_mark_datas = new(); // 直接插入标记区数据
-                Dictionary<string, (int line_num, string line_value)> backup_insert_mark_datas = new(); // 备份插入标记区数据，项已存在的情况下
-                Dictionary<string, (int line_num, string line_value)> backup_datas = new(); // 备份区域数据
+                var state = new HostsFileParseState(isUpdateOrRemove, hosts);
+                if (isUpdateOrRemove && !state.HasHosts) throw new InvalidOperationException();
 
                 var encoding = GetEncoding();
                 var result_read = TryReadHosts(() => fileInfo.OpenText(encoding), nameof(HandleHosts));
@@ -460,183 +454,10 @@ internal sealed class HostsFileServiceImpl
                 using (var fileReader = result_read.AppendData)
                 {
                     fileReader.ThrowIsNull();
-                    int line_num = 0;
-                    HashSet<string> domains = new(); // 域名唯一检查
-                    var last_line_value = (string?)null;
-                    while (true)
-                    {
-                        line_num++;
-
-                        var line_value = fileReader.ReadLine();
-                        if (line_value == null) break;
-
-                        var not_append = false;
-                        var is_effective_value_v2 = HandleLineV2(line_num, domains, line_value, out var line_split_array, line_split_array =>
-                        {
-                            if (markLength.Contains(BackupMarkStart) && !markLength.Contains(BackupMarkEnd))
-                            {
-                                if (line_split_array.Length >= 2 && line_split_array[0].StartsWith('#') && int.TryParse(line_split_array[0].TrimStart('#'), out var bak_line_num)) // #{line_num} {line_value}
-                                {
-                                    var bak_line_split_array = line_split_array.AsSpan()[1..];
-                                    if (bak_line_split_array.Length >= 2)
-                                    {
-                                        backup_datas.TryAdd(bak_line_split_array[1], (bak_line_num, string.Join(' ', bak_line_split_array.ToArray())));
-                                    }
-                                }
-                                return null;
-                            }
-
-                            var mark = GetMarkValue(line_split_array);
-                            if (mark == null) return true;
-                            if (mark == MarkEnd && !markLength.Contains(MarkStart)) return null;
-                            if (mark == BackupMarkEnd && !markLength.Contains(BackupMarkStart)) return null;
-                            if ((mark == MarkStart || mark == BackupMarkStart) && last_line_value != null && string.IsNullOrWhiteSpace(last_line_value))
-                            {
-                                var removeLen = last_line_value.Length + Environment.NewLine.Length;
-                                stringBuilder.Remove(stringBuilder.Length - removeLen, removeLen);
-                            }
-                            if (!markLength.Add(mark))
-                            {
-                                throw new HandleHostsFileException(AppResources.CommunityFix_Hosts_MarkDuplicate_.Format(mark)) { Code = HandleHostsFileException.Code_CommunityFix_Hosts_MarkDuplicate_ };
-                            }
-                            return null;
-                        });
-                        if (is_effective_value_v2 != HandleLineResult.Duplicate)
-                        {
-                            var is_effective_value = Convert(is_effective_value_v2);
-                            if (!is_effective_value.HasValue) goto skip;
-                            if (!is_effective_value.Value) goto append; // 当前行是无效值，直接写入
-                        }
-                        string ip, domain;
-                        ip = line_split_array[0];
-                        domain = line_split_array[1];
-                        var match_domain = has_hosts && hosts!.ContainsKey(domain); // 与要修改的项匹配
-                        if (markLength.Contains(MarkStart) && !markLength.Contains(MarkEnd)) // 在标记区域内
-                        {
-                            if (match_domain)
-                            {
-                                if (isUpdateOrRemove) // 更新值
-                                {
-                                    ip = hosts![domain];
-                                }
-                                else // 删除值
-                                {
-                                    goto skip;
-                                }
-                            }
-                            insert_mark_datas[domain] = ip;
-                            goto skip;
-                        }
-                        else // 在标记区域外
-                        {
-                            if (match_domain)
-                            {
-                                if (isUpdateOrRemove) // 更新值
-                                {
-                                    insert_mark_datas[domain] = ip;
-                                }
-                                backup_insert_mark_datas[domain] = (line_num, line_value);
-                                goto skip;
-                            }
-                        }
-
-                        if (not_append)
-                        {
-                            goto skip;
-                        }
-
-                    append: stringBuilder.AppendLine(line_value);
-                        last_line_value = line_value;
-                        continue;
-
-                    skip: line_num--;
-                        continue;
-                    }
+                    ReadHostsFileLines(fileReader, state);
                 }
 
-                if (isUpdateOrRemove)
-                {
-                    foreach (var item in hosts!)
-                    {
-                        insert_mark_datas[item.Key] = item.Value;
-                    }
-                }
-
-                var is_restore = !has_hosts && !isUpdateOrRemove;
-
-                void Restore(IEnumerable<KeyValuePair<string, (int line_num, string line_value)>> datas)
-                {
-                    if (!is_restore && datas == backup_datas) datas = new List<KeyValuePair<string, (int line_num, string line_value)>>(datas);
-                    foreach (var item in datas)
-                    {
-                        var line_index = stringBuilder.GetLineIndex(item.Value.line_num - 1);
-                        var line_value = item.Value.line_value;
-                        if (line_index >= 0)
-                        {
-                            stringBuilder.Insert(line_index, $"{line_value}{Environment.NewLine}");
-                        }
-                        else
-                        {
-                            stringBuilder.AppendLine(line_value);
-                        }
-                        if (!is_restore) backup_datas.Remove(item.Key);
-                    }
-                }
-
-                if (is_restore)
-                {
-                    Restore(backup_datas);
-                }
-                else
-                {
-                    var any_insert_mark_datas = insert_mark_datas.Any();
-
-                    var restore_backup_datas = any_insert_mark_datas ? backup_datas.Where(x => !insert_mark_datas.ContainsKey(x.Key)) : backup_datas;
-                    Restore(restore_backup_datas); // 恢复备份数据
-
-                    if (any_insert_mark_datas) // 插入新增数据
-                    {
-                        stringBuilder.AppendLine();
-                        stringBuilder.AppendLine(MarkStart);
-                        foreach (var item in insert_mark_datas)
-                        {
-                            stringBuilder.AppendFormat("{0} {1}", item.Value, item.Key);
-                            stringBuilder.AppendLine();
-                        }
-                        stringBuilder.AppendLine(MarkEnd);
-                    }
-
-                    var any_backup_insert_mark_datas = backup_insert_mark_datas.Any();
-                    var insert_or_remove_backup_datas = any_insert_mark_datas ? backup_datas.Where(x => insert_mark_datas.ContainsKey(x.Key)) : backup_datas;
-                    if (any_backup_insert_mark_datas) insert_or_remove_backup_datas = insert_or_remove_backup_datas.Where(x => !backup_insert_mark_datas.ContainsKey(x.Key));
-                    if (any_backup_insert_mark_datas || insert_or_remove_backup_datas.Any()) // 插入备份数据
-                    {
-                        stringBuilder.AppendLine();
-                        stringBuilder.AppendLine(BackupMarkStart);
-                        if (any_backup_insert_mark_datas)
-                        {
-                            foreach (var item in backup_insert_mark_datas) // #{line_num} {line_value}
-                            {
-                                stringBuilder.Append('#');
-                                stringBuilder.Append(item.Value.line_num);
-                                stringBuilder.Append(' ');
-                                stringBuilder.AppendLine(item.Value.line_value);
-                            }
-                        }
-                        foreach (var item in insert_or_remove_backup_datas) // #{line_num} {line_value}
-                        {
-                            // 必须保留行号前缀，否则该行会变成备份区内未注释的生效记录，
-                            // 并且下一次解析时会被当作备份区内的无效行直接丢弃，导致原始记录丢失。
-                            stringBuilder.Append('#');
-                            stringBuilder.Append(item.Value.line_num);
-                            stringBuilder.Append(' ');
-                            stringBuilder.AppendLine(item.Value.line_value);
-                        }
-                        stringBuilder.AppendLine(BackupMarkEnd);
-                    }
-                }
-
-                var contents = stringBuilder.ToString();
+                var contents = BuildHostsContents(state);
                 File.WriteAllText(fileInfo.FullName, contents, encoding);
 
                 result.ResultType = OperationResultType.Success;
@@ -665,6 +486,253 @@ internal sealed class HostsFileServiceImpl
 
             if (removeReadOnly) SetReadOnly(fileInfo);
             return result;
+        }
+    }
+
+    /// <summary>
+    /// 逐行读取 hosts 文件，把每行的处理结果累积到 <paramref name="state"/>
+    /// </summary>
+    static void ReadHostsFileLines(StreamReader fileReader, HostsFileParseState state)
+    {
+        int line_num = 0;
+        while (true)
+        {
+            line_num++;
+
+            var line_value = fileReader.ReadLine();
+            if (line_value == null) break;
+
+            if (state.ProcessLine(line_num, line_value))
+            {
+                state.StringBuilder.AppendLine(line_value);
+                state.LastLineValue = line_value;
+            }
+            else
+            {
+                // 被跳过的行不占用行号
+                line_num--;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 按解析结果生成要写回 hosts 文件的内容
+    /// </summary>
+    static string BuildHostsContents(HostsFileParseState state)
+    {
+        var stringBuilder = state.StringBuilder;
+
+        if (state.IsUpdateOrRemove)
+        {
+            foreach (var item in state.Hosts!)
+            {
+                state.InsertMarkDatas[item.Key] = item.Value;
+            }
+        }
+
+        if (state.IsRestore)
+        {
+            Restore(state, state.BackupDatas);
+        }
+        else
+        {
+            var any_insert_mark_datas = state.InsertMarkDatas.Any();
+
+            var restore_backup_datas = any_insert_mark_datas ? state.BackupDatas.Where(x => !state.InsertMarkDatas.ContainsKey(x.Key)) : state.BackupDatas;
+            Restore(state, restore_backup_datas); // 恢复备份数据
+
+            if (any_insert_mark_datas) // 插入新增数据
+            {
+                stringBuilder.AppendLine();
+                stringBuilder.AppendLine(MarkStart);
+                foreach (var item in state.InsertMarkDatas)
+                {
+                    stringBuilder.AppendFormat("{0} {1}", item.Value, item.Key);
+                    stringBuilder.AppendLine();
+                }
+                stringBuilder.AppendLine(MarkEnd);
+            }
+
+            var any_backup_insert_mark_datas = state.BackupInsertMarkDatas.Any();
+            var insert_or_remove_backup_datas = any_insert_mark_datas ? state.BackupDatas.Where(x => state.InsertMarkDatas.ContainsKey(x.Key)) : state.BackupDatas;
+            if (any_backup_insert_mark_datas) insert_or_remove_backup_datas = insert_or_remove_backup_datas.Where(x => !state.BackupInsertMarkDatas.ContainsKey(x.Key));
+            if (any_backup_insert_mark_datas || insert_or_remove_backup_datas.Any()) // 插入备份数据
+            {
+                stringBuilder.AppendLine();
+                stringBuilder.AppendLine(BackupMarkStart);
+                if (any_backup_insert_mark_datas)
+                {
+                    foreach (var item in state.BackupInsertMarkDatas) // #{line_num} {line_value}
+                    {
+                        AppendBackupLine(stringBuilder, item.Value.line_num, item.Value.line_value);
+                    }
+                }
+                foreach (var item in insert_or_remove_backup_datas) // #{line_num} {line_value}
+                {
+                    AppendBackupLine(stringBuilder, item.Value.line_num, item.Value.line_value);
+                }
+                stringBuilder.AppendLine(BackupMarkEnd);
+            }
+        }
+
+        return stringBuilder.ToString();
+    }
+
+    /// <summary>
+    /// 写入一条备份区记录
+    /// </summary>
+    /// <remarks>
+    /// 必须保留行号前缀，否则该行会变成备份区内未注释的生效记录，
+    /// 并且下一次解析时会被当作备份区内的无效行直接丢弃，导致原始记录丢失。
+    /// </remarks>
+    static void AppendBackupLine(StringBuilder stringBuilder, int line_num, string line_value)
+    {
+        stringBuilder.Append('#');
+        stringBuilder.Append(line_num);
+        stringBuilder.Append(' ');
+        stringBuilder.AppendLine(line_value);
+    }
+
+    /// <summary>
+    /// 把备份区数据恢复到原来的位置
+    /// </summary>
+    static void Restore(HostsFileParseState state, IEnumerable<KeyValuePair<string, (int line_num, string line_value)>> datas)
+    {
+        // 非还原模式下遍历的是 backup_datas 本身，恢复时会从中移除条目，必须先复制一份
+        if (!state.IsRestore && datas == state.BackupDatas) datas = new List<KeyValuePair<string, (int line_num, string line_value)>>(datas);
+        foreach (var item in datas)
+        {
+            var line_index = state.StringBuilder.GetLineIndex(item.Value.line_num - 1);
+            var line_value = item.Value.line_value;
+            if (line_index >= 0)
+            {
+                state.StringBuilder.Insert(line_index, $"{line_value}{Environment.NewLine}");
+            }
+            else
+            {
+                state.StringBuilder.AppendLine(line_value);
+            }
+            if (!state.IsRestore) state.BackupDatas.Remove(item.Key);
+        }
+    }
+
+    /// <summary>
+    /// 单次 <see cref="HandleHosts(bool, IReadOnlyDictionary{string, string}?, out int)"/> 解析的累积状态
+    /// </summary>
+    sealed class HostsFileParseState
+    {
+        public HostsFileParseState(bool isUpdateOrRemove, IReadOnlyDictionary<string, string>? hosts)
+        {
+            IsUpdateOrRemove = isUpdateOrRemove;
+            Hosts = hosts;
+        }
+
+        public bool IsUpdateOrRemove { get; }
+
+        public IReadOnlyDictionary<string, string>? Hosts { get; }
+
+        public bool HasHosts => Hosts.Any_Nullable();
+
+        /// <summary>
+        /// 没有要修改的项且不是更新操作，即还原模式
+        /// </summary>
+        public bool IsRestore => !HasHosts && !IsUpdateOrRemove;
+
+        public StringBuilder StringBuilder { get; } = new();
+
+        public HashSet<string> MarkLength { get; } = new(); // mark 标志
+
+        public HashSet<string> Domains { get; } = new(); // 域名唯一检查
+
+        public Dictionary<string, string> InsertMarkDatas { get; } = new(); // 直接插入标记区数据
+
+        public Dictionary<string, (int line_num, string line_value)> BackupInsertMarkDatas { get; } = new(); // 备份插入标记区数据，项已存在的情况下
+
+        public Dictionary<string, (int line_num, string line_value)> BackupDatas { get; } = new(); // 备份区域数据
+
+        public string? LastLineValue { get; set; }
+
+        /// <summary>
+        /// <see cref="HandleLineV2(int, HashSet{string}, string, out string[], Func{string[], bool?}?)"/> 的 func 回调：
+        /// 识别标记行，并在备份区内收集原始行
+        /// </summary>
+        public bool? ProcessLineFunc(string[] line_split_array)
+        {
+            if (MarkLength.Contains(BackupMarkStart) && !MarkLength.Contains(BackupMarkEnd))
+            {
+                if (line_split_array.Length >= 2 && line_split_array[0].StartsWith('#') && int.TryParse(line_split_array[0].TrimStart('#'), out var bak_line_num)) // #{line_num} {line_value}
+                {
+                    var bak_line_split_array = line_split_array.AsSpan()[1..];
+                    if (bak_line_split_array.Length >= 2)
+                    {
+                        BackupDatas.TryAdd(bak_line_split_array[1], (bak_line_num, string.Join(' ', bak_line_split_array.ToArray())));
+                    }
+                }
+                return null;
+            }
+
+            var mark = GetMarkValue(line_split_array);
+            if (mark == null) return true;
+            if (mark == MarkEnd && !MarkLength.Contains(MarkStart)) return null;
+            if (mark == BackupMarkEnd && !MarkLength.Contains(BackupMarkStart)) return null;
+            if ((mark == MarkStart || mark == BackupMarkStart) && LastLineValue != null && string.IsNullOrWhiteSpace(LastLineValue))
+            {
+                var removeLen = LastLineValue.Length + Environment.NewLine.Length;
+                StringBuilder.Remove(StringBuilder.Length - removeLen, removeLen);
+            }
+            if (!MarkLength.Add(mark))
+            {
+                throw new HandleHostsFileException(AppResources.CommunityFix_Hosts_MarkDuplicate_.Format(mark)) { Code = HandleHostsFileException.Code_CommunityFix_Hosts_MarkDuplicate_ };
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 处理一行数据，返回该行是否需要原样写入
+        /// </summary>
+        public bool ProcessLine(int line_num, string line_value)
+        {
+            var is_effective_value_v2 = HandleLineV2(line_num, Domains, line_value, out var line_split_array, ProcessLineFunc);
+            if (is_effective_value_v2 != HandleLineResult.Duplicate)
+            {
+                var is_effective_value = Convert(is_effective_value_v2);
+                if (!is_effective_value.HasValue) return false;
+                if (!is_effective_value.Value) return true; // 当前行是无效值，直接写入
+            }
+
+            var ip = line_split_array[0];
+            var domain = line_split_array[1];
+            var match_domain = HasHosts && Hosts!.ContainsKey(domain); // 与要修改的项匹配
+            if (MarkLength.Contains(MarkStart) && !MarkLength.Contains(MarkEnd)) // 在标记区域内
+            {
+                if (match_domain)
+                {
+                    if (IsUpdateOrRemove) // 更新值
+                    {
+                        ip = Hosts![domain];
+                    }
+                    else // 删除值
+                    {
+                        return false;
+                    }
+                }
+                InsertMarkDatas[domain] = ip;
+                return false;
+            }
+            else // 在标记区域外
+            {
+                if (match_domain)
+                {
+                    if (IsUpdateOrRemove) // 更新值
+                    {
+                        InsertMarkDatas[domain] = ip;
+                    }
+                    BackupInsertMarkDatas[domain] = (line_num, line_value);
+                    return false;
+                }
+            }
+
+            return true;
         }
     }
 

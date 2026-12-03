@@ -276,26 +276,6 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
 
     static async Task ImportFromWinAuthFile(string? password, bool isLocalProtect, bool verifiedWithHello)
     {
-        static IEnumerable<string> ReadUrlsByFilePath(string filePath)
-        {
-            StringBuilder lines = new();
-            bool retry;
-            do
-            {
-                retry = false;
-                lines.Length = 0;
-                // read a plain text file
-                lines.Append(File.ReadAllText(filePath));
-            } while (retry);
-
-            using var sr = new StringReader(lines.ToString());
-            string? line;
-            while ((line = sr.ReadLine()) != null)
-            {
-                yield return line;
-            }
-        }
-
         var filePath = await AuthenticatorHelper.SelectFolderPath(FileEx.TXT);
 
         if (string.IsNullOrEmpty(filePath)) return;
@@ -318,6 +298,26 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
         {
             // 括号内是文件中的真实行号；没有可用的「第 N 行」资源串，数字本身与语言无关
             Toast.Show(ToastIcon.Error, $"{Strings.L10nAuthIdle_Text080} ({string.Join(", ", result.FailedLines)})");
+        }
+    }
+
+    /// <summary>
+    /// 读取 WinAuth 导出文件中的所有行
+    /// </summary>
+    /// <remarks>
+    /// 整份读入后再逐行产出，与原先先读进 <see cref="StringBuilder"/> 再用 <see cref="StringReader"/> 拆行的行为一致；
+    /// 原实现里的 <c>retry</c> 循环恒为单次，抽取时已去掉。
+    /// </remarks>
+    static IEnumerable<string> ReadUrlsByFilePath(string filePath)
+    {
+        // read a plain text file
+        var text = File.ReadAllText(filePath);
+
+        using var sr = new StringReader(text);
+        string? line;
+        while ((line = sr.ReadLine()) != null)
+        {
+            yield return line;
         }
     }
 
@@ -388,12 +388,7 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
     internal static AuthenticatorDTO ParseWinAuthUrl(string line)
     {
         // bug if there is a hash before ?
-        var hash = line.IndexOf("#", StringComparison.Ordinal);
-        var qm = line.IndexOf("?", StringComparison.Ordinal);
-        if (hash != -1 && hash < qm)
-        {
-            line = $"{line.Substring(0, hash)}%23{line[(hash + 1)..]}";
-        }
+        line = EscapeHashBeforeQuery(line);
 
         // parse and validate URI
         var uri = new Uri(line);
@@ -411,6 +406,53 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
         }
 
         // get the label and optional issuer
+        string issuer;
+        string label;
+        (issuer, label) = GetLabelAndIssuer(uri);
+
+        // + aren't decoded
+        label = label.Replace("+", " ");
+
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        var secret = GetRequiredSecret(query);
+
+        string? counter = query["counter"];
+        if (uri.Host == "hotp" && string.IsNullOrEmpty(counter))
+        {
+            throw new ApplicationException("HOTP authenticator should have a counter");
+        }
+
+        AuthenticatorDTO authenticatorDto = new();
+
+        AuthenticatorValueDTO auth;
+        (auth, issuer) = CreateAuthenticator(uri, issuer, secret, counter, query);
+
+        ApplyQueryOptions(auth, query);
+
+        authenticatorDto.Name = GetAuthenticatorName(issuer, label);
+        authenticatorDto.Value = auth;
+        return authenticatorDto;
+    }
+
+    /// <summary>
+    /// 问号之前出现的 # 会截断查询串，先转义成 %23
+    /// </summary>
+    static string EscapeHashBeforeQuery(string line)
+    {
+        var hash = line.IndexOf("#", StringComparison.Ordinal);
+        var qm = line.IndexOf("?", StringComparison.Ordinal);
+        if (hash != -1 && hash < qm)
+        {
+            return $"{line.Substring(0, hash)}%23{line[(hash + 1)..]}";
+        }
+        return line;
+    }
+
+    /// <summary>
+    /// 从 URI 路径取出标签与可选的发行方
+    /// </summary>
+    static (string issuer, string label) GetLabelAndIssuer(Uri uri)
+    {
         string issuer = string.Empty;
         string label = string.IsNullOrEmpty(uri.LocalPath) == false
             ? uri.LocalPath[1..]
@@ -421,25 +463,32 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
             issuer = label.Substring(0, p);
             label = label[(p + 1)..];
         }
+        return (issuer, label);
+    }
 
-        // + aren't decoded
-        label = label.Replace("+", " ");
-
-        var query = HttpUtility.ParseQueryString(uri.Query);
+    /// <summary>
+    /// 取出 secret 查询参数，缺失时抛异常
+    /// </summary>
+    static string GetRequiredSecret(System.Collections.Specialized.NameValueCollection query)
+    {
         string? secret = query["secret"];
         if (string.IsNullOrEmpty(secret))
         {
             throw new ApplicationException("Authenticator does not contain secret");
         }
+        return secret;
+    }
 
-        string? counter = query["counter"];
-        if (uri.Host == "hotp" && string.IsNullOrEmpty(counter))
-        {
-            throw new ApplicationException("HOTP authenticator should have a counter");
-        }
-
-        AuthenticatorDTO authenticatorDto = new();
-
+    /// <summary>
+    /// 按发行方与 URI 类型创建具体的令牌；发行方为 BattleNet / Steam / Google 时会被清空
+    /// </summary>
+    static (AuthenticatorValueDTO auth, string issuer) CreateAuthenticator(
+        Uri uri,
+        string issuer,
+        string secret,
+        string? counter,
+        System.Collections.Specialized.NameValueCollection query)
+    {
         AuthenticatorValueDTO auth;
         if (string.Compare(issuer, "BattleNet", StringComparison.OrdinalIgnoreCase) == 0)
         {
@@ -500,7 +549,14 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
                 auth.Issuer = issuer;
             }
         }
+        return (auth, issuer);
+    }
 
+    /// <summary>
+    /// 应用 period / digits / algorithm 查询参数；无法解析或为 0 时保留令牌自身的默认值
+    /// </summary>
+    static void ApplyQueryOptions(AuthenticatorValueDTO auth, System.Collections.Specialized.NameValueCollection query)
+    {
         int.TryParse(query["period"], out int period);
         if (period != 0)
         {
@@ -517,21 +573,25 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
         {
             auth.HMACType = hmactype;
         }
+    }
 
+    /// <summary>
+    /// 令牌显示名
+    /// </summary>
+    static string GetAuthenticatorName(string issuer, string label)
+    {
         if (label.Length != 0)
         {
-            authenticatorDto.Name = issuer.Length != 0 ? issuer + " (" + label + ")" : label;
+            return issuer.Length != 0 ? issuer + " (" + label + ")" : label;
         }
         else if (issuer.Length != 0)
         {
-            authenticatorDto.Name = issuer;
+            return issuer;
         }
         else
         {
-            authenticatorDto.Name = "Imported";
+            return "Imported";
         }
-
-        authenticatorDto.Value = auth;
-        return authenticatorDto;
     }
+
 }
