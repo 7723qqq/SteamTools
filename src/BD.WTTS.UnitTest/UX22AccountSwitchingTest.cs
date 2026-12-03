@@ -45,23 +45,29 @@ public sealed class UX22AccountSwitchingTest
     public void BothPlatformsAskExactlyOnceBeforeDeletingAnAccount()
     {
         // 修复前 Steam 侧会问两次，且第二次的「取消」仍然删除账号。
+        // Steam 侧的确认现在是带复选框的 TaskDialog（ShowTaskDialogAsync），Basic 侧仍是 MessageBox.ShowAsync，
+        // 两个平台都只能弹一次确认。
         Assert.Multiple(() =>
         {
-            Assert.That(CountCalls(SteamMethod("DeleteAccountInfo"), "ShowAsync"), Is.EqualTo(1),
+            Assert.That(CountConfirmCalls(SteamMethod("DeleteAccountInfo")), Is.EqualTo(1),
                 "Steam 删除账号只能有一次确认。");
-            Assert.That(CountCalls(BasicMethod("DeleteAccountInfo"), "ShowAsync"), Is.EqualTo(1),
+            Assert.That(CountConfirmCalls(BasicMethod("DeleteAccountInfo")), Is.EqualTo(1),
                 "Basic 删除账号只能有一次确认，两平台确认深度必须一致。");
         });
     }
 
     [Test]
-    public void DeletingASteamAccountKeepsTheLocalSteamUserData()
+    public void DeletingASteamAccountPassesTheRuntimeCheckBoxState()
     {
         var call = FindCall(SteamMethod("DeleteAccountInfo"), "DeleteLocalUserData");
         Assert.That(call, Is.GreaterThan(0), "删除账号必须调用 DeleteLocalUserData 移除 loginusers.vdf 里的记录。");
-        // 0x16 = ldc.i4.0，即 isDeleteUserData: false；递归删除 userdata/<id32> 不可逆，不能在只确认「删除记录」时执行。
-        Assert.That(CallPrecedingByte(SteamMethod("DeleteAccountInfo"), call), Is.EqualTo((byte)0x16),
-            "删除账号只能移除账号记录，必须保留本地 Steam 缓存数据（isDeleteUserData: false）。");
+        // isDeleteUserData 必须来自对话框里的复选框：硬编码 false（0x16 = ldc.i4.0）会永久失去
+        // 「连同 userdata/<id32> 一起删除」的能力，硬编码 true（0x17 = ldc.i4.1）会让默认删除变成不可恢复。
+        var preceding = CallPrecedingByte(SteamMethod("DeleteAccountInfo"), call);
+        Assert.That(preceding, Is.Not.EqualTo((byte)0x16),
+            "isDeleteUserData 不得硬编码 false，否则勾选复选框也不会删除本地 Steam 缓存数据。");
+        Assert.That(preceding, Is.Not.EqualTo((byte)0x17),
+            "isDeleteUserData 不得硬编码 true，否则默认就会不可恢复地删除 userdata/<id32>。");
     }
 
     [Test]
@@ -89,7 +95,7 @@ public sealed class UX22AccountSwitchingTest
     public void DeletingIsGuardedByTheConfirmationResult()
     {
         var method = SteamMethod("DeleteAccountInfo");
-        var confirm = FindCall(method, "ShowAsync");
+        var confirm = FindConfirmCall(method);
         var decide = FindCall(method, "ShouldDeleteAccount");
         var deleteUserData = FindCall(method, "DeleteLocalUserData");
         var removeAccount = FindCall(method, "Remove");
@@ -172,6 +178,21 @@ public sealed class UX22AccountSwitchingTest
     /// </summary>
     static int CountCalls(MethodInfo method, string calleeName) =>
         EnumerateCalls(method).Count(call => call.Callee.Name == calleeName);
+
+    /// <summary>
+    /// 统计方法体里弹出的确认对话框次数：Steam 侧用带复选框的 TaskDialog，Basic 侧用 MessageBox。
+    /// </summary>
+    static int CountConfirmCalls(MethodInfo method) =>
+        CountCalls(method, "ShowTaskDialogAsync") + CountCalls(method, "ShowAsync");
+
+    /// <summary>
+    /// 返回方法体里第一个确认对话框调用的指令偏移，没有则返回 -1。
+    /// </summary>
+    static int FindConfirmCall(MethodInfo method)
+    {
+        var taskDialog = FindCall(method, "ShowTaskDialogAsync");
+        return taskDialog > 0 ? taskDialog : FindCall(method, "ShowAsync");
+    }
 
     /// <summary>
     /// 返回方法体里第一个对指定名称方法的调用指令偏移，没有则返回 -1。
