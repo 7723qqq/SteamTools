@@ -423,7 +423,9 @@ public sealed class ASFService : ReactiveObject
         }
         catch (Exception ex)
         {
-            Toast.LogAndShowT(ex, BD.WTTS.Client.Resources.Strings.L10nAsf_Text098);
+            // 本地化文案必须绑到 msg 形参：LogAndShowT 的第二个位置参数是 tag（只用来建 logger），
+            // 绑错会让 msg 保持 null，LogAndShowCore 用 [CallerMemberName] 兜底成 "DownloadASFAsync Error"
+            ex.LogAndShowT("ASF", msg: BD.WTTS.Client.Resources.Strings.L10nAsf_Text098);
         }
     }
 }

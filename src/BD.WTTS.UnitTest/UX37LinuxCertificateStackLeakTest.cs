@@ -26,6 +26,13 @@ namespace BD.WTTS.UnitTest;
 /// （当前 <c>src/</c> 内没有这种写法）。扫描器解析不了的文件会让
 /// <see cref="TheSourceGuardCanParseEveryScannedFile"/> 失败，而不是静默跳过。
 /// </para>
+/// <para>
+/// 守卫同时覆盖 <c>LogAndShow*</c>：<c>ref/Common</c> 的 <c>GetAllMessageCore</c> 在调用方传了 args 时走
+/// <c>sb.AppendFormat(msg, args)</c>，<c>LogAndShowCore</c> 又把整段文本直接送进 Toast / MessageBox，
+/// 所以把异常对象作为 <c>LogAndShow*</c> 的格式实参同样会外泄堆栈。异常作为扩展方法接收者
+/// （<c>ex.LogAndShowT(...)</c>）或作为静态形态的第一个实参（<c>Toast.LogAndShowT(ex, ...)</c> 的
+/// <c>Exception? e</c> 参数）都不是格式实参，不算外泄。
+/// </para>
 /// </remarks>
 [TestFixture]
 public sealed class UX37LinuxCertificateStackLeakTest
@@ -38,6 +45,23 @@ public sealed class UX37LinuxCertificateStackLeakTest
         nameof(Strings.L10nCore_CertificateInstallError),
         nameof(Strings.L10nCore_CertificateRemoveError),
     };
+
+    /// <summary>
+    /// catch 块内 <c>LogAndShow*</c> 调用数量的下限，防止扫描器失效后守卫变成空转
+    /// </summary>
+    /// <remarks>
+    /// 实测 115 处（<c>src/</c> 共 131 处调用，其中 16 处是构造函数 / 命令订阅里的 lambda 参数，
+    /// 不在 catch 块内，守卫无法把它们归属到某个异常变量）
+    /// </remarks>
+    const int MinLogAndShowCallsInCatchBlocks = 110;
+
+    /// <summary>
+    /// <c>src/</c>（不含测试工程）内 <c>LogAndShow*</c> 调用点数量的下限
+    /// </summary>
+    /// <remarks>
+    /// 实测 131 处（源码里另有 2 处只在注释中提及、1 处被注释掉的调用，剥离注释后不计入）
+    /// </remarks>
+    const int MinLogAndShowCallsInSrc = 125;
 
     #region 行为断言（复刻生产表达式）
 
@@ -185,6 +209,129 @@ public sealed class UX37LinuxCertificateStackLeakTest
         });
     }
 
+    /// <summary>
+    /// <c>src/</c> 内任何 catch 块都不得把异常对象作为 <c>LogAndShow*</c> 的格式实参
+    /// </summary>
+    /// <remarks>
+    /// <c>ref/Common</c> 的 <c>GetAllMessageCore</c> 在调用方传了 args 时走 <c>sb.AppendFormat(msg, args)</c>，
+    /// <c>LogAndShowCore</c> 又把整段文本直接送进 Toast / MessageBox，所以把异常对象作为
+    /// <c>LogAndShow*</c> 的格式实参与 <c>string.Format</c> 一样会外泄堆栈。
+    /// 现有调用全部是「异常作为接收者」或「异常作为静态形态的第一个实参（<c>Exception? e</c> 参数）」，
+    /// 两种形态都不是格式实参，因此扩展后必须仍然零命中。
+    /// </remarks>
+    [Test]
+    public void NoCatchBlockInSrcHandsTheExceptionObjectToLogAndShowFormatArguments()
+    {
+        var (blocks, unparsed) = ScanSrc();
+
+        Assert.That(unparsed, Is.Empty,
+            "扫描器解析不了这些文件（注释 / 字符串字面量剥离或括号配对失败），守卫对它们无效：" + Environment.NewLine + string.Join(Environment.NewLine, unparsed));
+
+        var callsInCatchBlocks = 0;
+        var findings = new List<string>();
+        foreach (var block in blocks)
+        {
+            callsInCatchBlocks += logAndShowCallRegex.Matches(block.BlankedBody).Count;
+            findings.AddRange(FindLogAndShowViolations(block));
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(findings, Is.Empty,
+                "以下 catch 块把异常对象交给了 LogAndShow*：" + Environment.NewLine + string.Join(Environment.NewLine, findings));
+            Assert.That(callsInCatchBlocks, Is.GreaterThanOrEqualTo(MinLogAndShowCallsInCatchBlocks),
+                $"catch 块内的 LogAndShow* 调用只有 {callsInCatchBlocks} 处，扫描器可能失效");
+        });
+    }
+
+    /// <summary>
+    /// 守卫必须真的看过现有调用：<c>src/</c>（不含测试工程）里的 <c>LogAndShow*</c> 调用点数量
+    /// </summary>
+    [Test]
+    public void TheSourceGuardSeesEveryLogAndShowCallSiteInSrc()
+    {
+        var root = FindRepoRoot();
+        var srcDirectory = Path.Combine(root, "src");
+        var calls = 0;
+
+        foreach (var file in EnumerateSourceFiles(srcDirectory))
+        {
+            var blanked = BlankCommentsAndLiterals(File.ReadAllText(file));
+            calls += logAndShowCallRegex.Matches(blanked).Count;
+        }
+
+        Assert.That(calls, Is.GreaterThanOrEqualTo(MinLogAndShowCallsInSrc),
+            $"src/ 内只找到 {calls} 处 LogAndShow* 调用，扫描器可能失效");
+    }
+
+    /// <summary>
+    /// 阳性对照：这些写法确实会把异常对象交给 <c>LogAndShow*</c> 的格式实参，守卫必须报出来
+    /// </summary>
+    [TestCase("ex.LogAndShowT(TAG, msg: \"失败 {0}\", args: ex)")]
+    [TestCase("Toast.LogAndShowT(TAG, msg: \"失败 {0}\", args: ex)")]
+    [TestCase("Toast.LogAndShowT(null, TAG, LogLevel.Error, \"\", \"失败 {0}\", ex)")]
+    [TestCase("Toast.LogAndShowT(e: null, TAG, LogLevel.Error, \"\", \"失败 {0}\", ex)")]
+    [TestCase("ex.LogAndShowT(TAG, msg: ex.ToString())")]
+    [TestCase("ex.LogAndShowT(TAG, msg: $\"{ex}\")")]
+    public void TheSourceGuardDetectsTheExceptionAsALogAndShowFormatArgument(string call)
+    {
+        var findings = ScanSyntheticCatchBlock(call).SelectMany(FindLogAndShowViolations).ToArray();
+
+        Assert.That(findings, Is.Not.Empty, $"守卫漏报了：{call}");
+    }
+
+    /// <summary>
+    /// 阴性对照：异常作为接收者、或作为静态形态的第一个实参（<c>Exception? e</c> 参数）都不是格式实参，不得误报
+    /// </summary>
+    [TestCase("ex.LogAndShowT()")]
+    [TestCase("ex.LogAndShowT(nameof(C))")]
+    [TestCase("ex.LogAndShowT(TAG, msg: $\"{nameof(C)} fail.\")")]
+    [TestCase("ex.LogAndShowT(TAG, msg: ex.Message)")]
+    [TestCase("Toast.LogAndShowT(ex)")]
+    [TestCase("Toast.LogAndShowT(ex, TAG)")]
+    [TestCase("Toast.LogAndShowT(ex, nameof(C), msg: failureMessage)")]
+    [TestCase("Toast.LogAndShowT(e: ex, TAG)")]
+    [TestCase("ExceptionExtensions.LogAndShow(ex, null, TAG)")]
+    public void TheSourceGuardDoesNotReportTheExceptionAsTheLogAndShowReceiverOrFirstArgument(string call)
+    {
+        var findings = ScanSyntheticCatchBlock(call).SelectMany(FindLogAndShowViolations).ToArray();
+
+        Assert.That(findings, Is.Empty, $"守卫误报了：{call} → {string.Join(" / ", findings)}");
+    }
+
+    /// <summary>
+    /// 把一行调用包进一个带命名异常变量的 catch 块，让扫描器按生产代码的路径解析
+    /// </summary>
+    static List<CatchBlock> ScanSyntheticCatchBlock(string call)
+    {
+        const string template = """
+            class C
+            {
+                void M()
+                {
+                    try { }
+                    catch (Exception ex)
+                    {
+                        __CALL__;
+                    }
+                }
+            }
+            """;
+
+        var source = template.Replace("__CALL__", call);
+        var blanked = BlankCommentsAndLiterals(source);
+
+        Assert.That(IsBalanced(blanked), Is.True, "夹具源码括号不配对，扫描器无法解析");
+
+        var unparsed = new List<string>();
+        var blocks = EnumerateCatchBlocks("synthetic.cs", source, blanked, unparsed);
+
+        Assert.That(unparsed, Is.Empty, "扫描器解析不了夹具源码");
+        Assert.That(blocks, Has.Count.EqualTo(1), "夹具应当只产生一个 catch 块");
+
+        return blocks;
+    }
+
     #endregion
 
     #region 扫描器
@@ -213,6 +360,11 @@ public sealed class UX37LinuxCertificateStackLeakTest
     static readonly Regex catchNameRegex = new(@"^\s*\S+\s+(?<name>[A-Za-z_]\w*)\s*$", RegexOptions.Compiled);
     static readonly Regex displayCallRegex = new(@"(?:Toast\s*\.\s*Show|MessageBox\s*\.\s*Show\w*)\s*\(", RegexOptions.Compiled);
     static readonly Regex formatCallRegex = new(@"\b\w*Format\s*\(", RegexOptions.Compiled);
+
+    /// <summary>
+    /// <c>LogAndShow*</c> 调用；<c>recv</c> 是可选的接收者（<c>ex.</c> 扩展方法形态 / <c>Toast.</c> 静态形态）
+    /// </summary>
+    static readonly Regex logAndShowCallRegex = new(@"(?<recv>[A-Za-z_]\w*\s*\.\s*)?(?<name>\w*LogAndShow\w*)\s*\(", RegexOptions.Compiled);
 
     static (List<CatchBlock> Blocks, List<string> Unparsed) ScanSrc()
     {
@@ -366,7 +518,76 @@ public sealed class UX37LinuxCertificateStackLeakTest
                 yield return Describe(block, "把异常对象作为格式化方法的实参",
                     block.OriginalBody.Substring(open + 1, close - open - 1));
         }
+
+        foreach (var finding in FindLogAndShowViolations(block))
+            yield return finding;
     }
+
+    /// <summary>
+    /// <c>LogAndShow*</c> 把格式实参交给 <c>ref/Common</c> 的 <c>GetAllMessageCore</c>：
+    /// 调用方传了 args 时走 <c>sb.AppendFormat(msg, args)</c>，随后 <c>LogAndShowCore</c> 把整段文本
+    /// 直接送进 <c>Toast.Show</c> / <c>MessageBox</c>，所以把异常对象作为格式实参同样会外泄堆栈。
+    /// </summary>
+    static IEnumerable<string> FindLogAndShowViolations(CatchBlock block)
+    {
+        var name = Regex.Escape(block.ExceptionName);
+        var bare = new Regex($@"(?<![\w.]){name}(?![\w.:])");
+        var members = new Regex($@"\b{name}\s*\.\s*(?:ToString|StackTrace)\b");
+        var interpolated = new Regex($@"\{{\s*{name}\s*[,}}:]*\}}");
+
+        foreach (Match call in logAndShowCallRegex.Matches(block.BlankedBody))
+        {
+            // 匹配以 '(' 结尾，call.Index + call.Length - 1 就是实参列表的左括号
+            var open = call.Index + call.Length - 1;
+            var close = FindBalanced(block.BlankedBody, open, '(', ')');
+            if (close < 0)
+                continue;
+
+            var blankedArgs = block.BlankedBody.Substring(open + 1, close - open - 1);
+            var originalArgs = block.OriginalBody.Substring(open + 1, close - open - 1);
+
+            // 扩展方法形态（ex.LogAndShowT(...)）：接收者就是异常，实参全是 tag / level / memberName / msg / args，
+            // 任何一处出现异常对象都会经 AppendFormat 或直接拼接进入显示文本。
+            // 静态形态（Toast.LogAndShowT(ex, ...) / ExceptionExtensions.LogAndShow(e, ...)）：
+            // 第一个实参是 Exception? e 参数（只用于写日志与取各级 Message），不是格式实参，必须跳过，
+            // 否则现有 132 处调用会全部误报。
+            if (!IsExtensionOnException(call, block.ExceptionName))
+            {
+                var leading = LeadingExceptionArgument(block.ExceptionName).Match(blankedArgs);
+                if (leading.Success)
+                {
+                    blankedArgs = blankedArgs[leading.Length..];
+                    originalArgs = originalArgs[leading.Length..];
+                }
+            }
+
+            if (HasBareIdentifierOutsideNestedCalls(blankedArgs, bare))
+                yield return Describe(block, "把异常对象作为 LogAndShow* 的格式实参", originalArgs);
+            else if (members.IsMatch(blankedArgs))
+                yield return Describe(block, "把异常对象的 ToString()/StackTrace 作为 LogAndShow* 的实参", originalArgs);
+            else if (interpolated.IsMatch(originalArgs))
+                yield return Describe(block, "把异常对象插值进 LogAndShow* 的显示文本", originalArgs);
+        }
+    }
+
+    /// <summary>
+    /// 接收者是否就是 catch 的异常变量（<c>ex.LogAndShowT(...)</c>）
+    /// </summary>
+    static bool IsExtensionOnException(Match call, string exceptionName)
+    {
+        var receiver = call.Groups["recv"].Value;
+        if (receiver.Length == 0)
+            return false;
+
+        var identifier = receiver.TrimEnd().TrimEnd('.').TrimEnd();
+        return string.Equals(identifier, exceptionName, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 静态形态调用里作为第一个实参的异常（<c>Toast.LogAndShowT(ex, ...)</c> / <c>Toast.LogAndShowT(e: ex, ...)</c>）
+    /// </summary>
+    static Regex LeadingExceptionArgument(string exceptionName)
+        => new($@"^\s*(?:e\s*:\s*)?{Regex.Escape(exceptionName)}\s*(?:,|$)", RegexOptions.Compiled);
 
     /// <summary>
     /// 实参文本里是否存在不在嵌套调用内部的裸标识符
