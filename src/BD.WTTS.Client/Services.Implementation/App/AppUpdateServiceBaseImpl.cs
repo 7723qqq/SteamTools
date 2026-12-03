@@ -16,6 +16,11 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 
     public ICommand StartUpdateCommand { get; }
 
+    /// <summary>
+    /// 取消正在进行的更新包下载
+    /// </summary>
+    public ICommand CancelUpdateCommand { get; }
+
     public bool ShowNewVersionWindowOnMainOpen { get; protected set; }
 
     protected virtual async Task ShowNewVersionWindowAsync()
@@ -70,6 +75,7 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
         this.notification = notification;
         settings = options.Value;
         StartUpdateCommand = ReactiveCommand.Create(StartUpdate);
+        CancelUpdateCommand = ReactiveCommand.Create(CancelUpdate);
     }
 
     protected virtual Version OSVersion => Environment.OSVersion.Version;
@@ -229,6 +235,29 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     static bool isDownloading;
 
     /// <summary>
+    /// 当前正在进行的下载的取消源，没有下载进行时为 <see langword="null"/>
+    /// </summary>
+    static CancellationTokenSource? downloadCts;
+
+    /// <summary>
+    /// 取消正在进行的更新包下载
+    /// </summary>
+    /// <remarks>
+    /// 取消不是失败：不提示错误、不打开浏览器，只复位界面状态并清理未完成的缓存文件。
+    /// </remarks>
+    protected void CancelUpdate()
+    {
+        try
+        {
+            downloadCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 下载已结束并释放取消源，无需处理
+        }
+    }
+
+    /// <summary>
     /// 是否支持断点续传
     /// </summary>
     const bool isSupportedResume = false;
@@ -329,6 +358,7 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     protected async void DownloadUpdate()
     {
         var isCallOverwriteUpgrade = false;
+        CancellationTokenSource? cts = null;
 
         if (isDownloading)
             return;
@@ -339,6 +369,10 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
             // async void 中未捕获的异常会终止进程，平台不支持时按下载失败提示用户
             if (!IsSupportedServerDistribution)
                 throw new PlatformNotSupportedException();
+
+            cts = new CancellationTokenSource();
+            Interlocked.Exchange(ref downloadCts, cts);
+            var downloadToken = cts.Token;
 
             var newVersionInfo = NewVersionInfo;
 
@@ -485,8 +519,16 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
                     isAnonymous: true,
                     requestUri: requestUri,
                     cacheFilePath,
-                    new Progress<float>(OnReportDownloading));
+                    new Progress<float>(OnReportDownloading),
+                    downloadToken);
                 OnReportDownloading(100f);
+
+                if (downloadToken.IsCancellationRequested)
+                {
+                    // 用户取消：清理未完成的缓存文件，不提示失败
+                    IOPath.FileTryDelete(cacheFilePath);
+                    goto end;
+                }
 
                 if (rsp.IsSuccess)
                 {
@@ -515,6 +557,12 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 
     end:;
         }
+        catch (OperationCanceledException) when (cts is { IsCancellationRequested: true })
+        {
+            // 用户取消下载：不是失败，不提示错误、不打开浏览器
+            Log.Info(TAG, "The update download was cancelled by the user.");
+            OnReport(100f);
+        }
         catch (Exception ex)
         {
             Log.Error(TAG, ex, nameof(DownloadUpdate));
@@ -523,6 +571,10 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
         finally
         {
             isDownloading = false;
+            if (cts != null && ReferenceEquals(Interlocked.CompareExchange(ref downloadCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
             if (!isCallOverwriteUpgrade)
             {
                 IsNotStartUpdateing = true;
@@ -532,7 +584,8 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
         {
             var error = failCode.ToString2(args);
             toast.Show(ToastIcon.Error, error);
-            Browser2.Open(string.Format(Constants.Urls.OfficialWebsite_AppUpdateFailCode_, (byte)failCode));
+            // 失败时不再自动打开浏览器：每次失败都弹浏览器会打断用户正在做的事，
+            // 失败码已经通过 Toast 给出，需要排查时由用户自行访问官网。
             OnReport(100f);
         }
     }
@@ -653,6 +706,11 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
 #endif
     void StartUpdate()
     {
+        // 下载进行中再次触发时直接返回：DownloadUpdate 会因 isDownloading 早退，
+        // 此时若仍把 IsNotStartUpdateing 置为 false，界面会在本次下载结束（其 finally 复位）之前
+        // 一直显示「更新中」；而条件不满足时还会额外打开一次应用商店。
+        if (isDownloading) return;
+
         if (IsSupportedServerDistribution &&
             NewVersionInfo.HasValue() &&
             !NewVersionInfo!.DisableAutomateUpdate)

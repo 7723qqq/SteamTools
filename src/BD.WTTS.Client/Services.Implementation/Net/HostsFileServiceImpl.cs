@@ -683,42 +683,55 @@ internal sealed class HostsFileServiceImpl
                 AppResources.Warning,
                 button: MessageBox.Button.OKCancel,
                 rememberChooseKey: MessageBox.DontPromptType.ResetHostsFile);
-            if (r.IsOK())
-            {
-                try
-                {
-                    var isOk = true;
-                    var privilegedThis = await GetPrivilegedThisAsync();
-                    if (privilegedThis != null)
-                    {
-                        isOk = await privilegedThis.ResetFile();
-                    }
-                    else
-                    {
-#if WINDOWS
-                        watcher?.Dispose();
-                        watcher = null;
-#endif
-                        s.WriteDefaultHostsContent();
-                    }
+            // 用户取消时没有重置任何内容，不能报告成功
+            if (!r.IsOK())
+                return false;
 
-                    if (isOk)
-                        Toast.Show(ToastIcon.Success, AppResources.CommunityFix_ResetHostsFileOk);
-                    else
-                        Toast.Show(ToastIcon.Error, AppResources.CommunityFix_ResetHostsFileCatchTip_.Format("IPC fail"));
-                }
-                catch (Exception e)
+            try
+            {
+                var isOk = true;
+                var privilegedThis = await GetPrivilegedThisAsync();
+                if (privilegedThis != null)
                 {
-                    Log.Error(TAG, e, nameof(ResetFile));
-                    Toast.Show(ToastIcon.Error, AppResources.CommunityFix_ResetHostsFileCatchTip_.Format(e.Message));
+                    isOk = await privilegedThis.ResetFile();
                 }
+                else
+                {
+#if WINDOWS
+                    watcher?.Dispose();
+                    watcher = null;
+#endif
+                    s.WriteDefaultHostsContent();
+                }
+
+                if (isOk)
+                    Toast.Show(ToastIcon.Success, AppResources.CommunityFix_ResetHostsFileOk);
+                else
+                    // 提权进程没有成功写入时只返回 false，具体原因由提权进程记录到日志
+                    Toast.Show(ToastIcon.Error, AppResources.CommunityFix_ResetHostsFileCatchTip_.Format(AppResources.FileUnauthorized));
+                return isOk;
+            }
+            catch (Exception e)
+            {
+                Log.Error(TAG, e, nameof(ResetFile));
+                Toast.Show(ToastIcon.Error, AppResources.CommunityFix_ResetHostsFileCatchTip_.Format(e.Message));
+                return false;
             }
         }
         else
         {
-            s.WriteDefaultHostsContent();
+            try
+            {
+                s.WriteDefaultHostsContent();
+                return true;
+            }
+            catch (Exception e)
+            {
+                // 提权进程写入失败必须返回 false：主进程据此提示失败，此前恒返回 true 会把失败报告成成功
+                Log.Error(TAG, e, nameof(ResetFile));
+                return false;
+            }
         }
-        return true;
     }
 
     /// <summary>

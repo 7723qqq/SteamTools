@@ -40,9 +40,14 @@ partial class ProxyService
     async Task<OperateProxyServiceResult> StartProxyServiceCoreAsync()
     {
         IReadOnlyCollection<AccelerateProjectDTO>? proxyDomains = EnableProxyDomains;
+        bool isEnableScript = ProxySettings.IsEnableScript.Value;
 
         if (!proxyDomains.Any_Nullable())
         {
+            // 没有勾选任何加速项时继续启动只会先弹一条警告、再弹「启动成功」，两条提示互相矛盾。
+            // 只有「仅脚本」在当前代理模式下真的能工作时才保留启动，见 ShouldStartWithScriptsOnly。
+            if (!ShouldStartWithScriptsOnly(isEnableScript, GetEffectiveProxyMode()))
+                return Strings.CommunityFix_AccEmpty;
             Toast.Show(ToastIcon.Warning, Strings.CommunityFix_AccEmpty);
         }
 
@@ -52,7 +57,6 @@ partial class ProxyService
         });
 
         IReadOnlyCollection<ScriptIPCDTO>? scripts = default;
-        bool isEnableScript = ProxySettings.IsEnableScript.Value;
         bool isOnlyWorkSteamBrowser = ProxySettings.IsOnlyWorkSteamBrowser.Value;
         ushort proxyPort = ProxySettings.SystemProxyPortId.Value == 0 ? ProxySettings.SystemProxyPortId.Default : ProxySettings.SystemProxyPortId.Value;
         string? proxyIp = ProxySettings.SystemProxyIp.Value;
@@ -83,8 +87,15 @@ partial class ProxyService
         bool isSupportIpv6 = await RefreshIpv6Support();
 
         usesServerSideProxy = proxyDomains.Any_Nullable(s => s.ProxyType == ProxyType.ServerAccelerate || s.Items.Any_Nullable(x => x.ProxyType == ProxyType.ServerAccelerate));
-        string? proxyToken = usesServerSideProxy
-            ? await TryRequestServerSideProxyToken() : null;
+        string? proxyToken = null;
+        if (usesServerSideProxy)
+        {
+            proxyToken = await TryRequestServerSideProxyToken();
+            // 服务端加速必须携带令牌，拿不到令牌时继续启动会得到「启动成功」但服务端加速完全不可用，
+            // 因此这里直接中止并说明原因。
+            if (string.IsNullOrEmpty(proxyToken))
+                return GetServerSideProxyTokenErrorMessage();
+        }
 
         if (ProxySettings.ProxyBeforeDNSCheck.Value)
         {
@@ -314,25 +325,83 @@ partial class ProxyService
                 }
                 //新线程等待 IPC 错误返回后 Kill 自己 Linux 修改权限需要重新启动
                 reverseProxyService.Exit();
-                return Strings.Error_BindPortError_.Format(ports);
+                return GetStartProxyErrorMessage(StartProxyResultCode.BindPortError, ports)!;
             }
-            else
-            {
-                if (startProxyResult.Code == StartProxyResultCode.ListenerBindFailed)
-                {
-                    return string.Format(Strings.L10nAccel_121, ports);
-                }
-                if (CertificateFailurePresenter.IsCertificateFailure(startProxyResult.Code))
-                    return new OperateProxyServiceResult("Certificate operation failed.", CertificateError: startProxyResult.Code);
-                var errorString = startProxyResult.Code switch
-                {
-                    StartProxyResultCode.Exception => startProxyResult.Exception?.ToString() ?? nameof(StartProxyResultCode.Exception),
-                    _ => $"{Strings.Error_BindPortError_.Format(ports)}StaartProxyErrorCode:${startProxyResult.Code}"
-                };
-                return errorString;
-            }
+
+            if (IsCertificateFailureCode(startProxyResult.Code))
+                return new OperateProxyServiceResult("Certificate operation failed.", CertificateError: startProxyResult.Code);
+
+            // 失败原因只写日志：Toast 只能给用户一句可行动的提示，
+            // 不能把内部失败码与整条异常堆栈弹出来。
+            Log.Error(nameof(ProxyService),
+                $"StartProxy failed, code: {startProxyResult.Code}, detail: {startProxyResult.Exception}",
+                "启动加速服务失败");
+            return GetStartProxyErrorMessage(startProxyResult.Code, ports) ?? Strings.CommunityFix_OnRunCatch;
         }
     }
+
+    /// <summary>
+    /// 是否为证书相关失败（含已废弃但旧子进程仍可能返回的 <see cref="StartProxyResultCode.SetupRootCertificateFail"/>）
+    /// </summary>
+    static bool IsCertificateFailureCode(StartProxyResultCode code)
+    {
+#pragma warning disable CS0618 // 旧版子进程仍可能返回已废弃的证书失败码
+        if (code == StartProxyResultCode.SetupRootCertificateFail) return true;
+#pragma warning restore CS0618
+        return CertificateFailurePresenter.IsCertificateFailure(code);
+    }
+
+    /// <summary>
+    /// 按失败码生成启动失败的提示文案
+    /// </summary>
+    /// <param name="code">启动代理失败码</param>
+    /// <param name="ports">当前加速模式下需要监听的端口</param>
+    /// <returns>证书类失败返回 <see langword="null"/>，交由 <see cref="CertificateFailurePresenter"/> 单独弹窗</returns>
+    internal static string? GetStartProxyErrorMessage(StartProxyResultCode code, string ports)
+    {
+        if (IsCertificateFailureCode(code)) return null;
+        return code switch
+        {
+            StartProxyResultCode.BindPortError => Strings.Error_BindPortError_.Format(ports),
+            StartProxyResultCode.ListenerBindFailed => string.Format(Strings.L10nAccel_121, ports),
+            StartProxyResultCode.IpcCallFailOrDefault => Strings.L10nAccel_068,
+            // ICU 检测失败、设置反序列化失败、未处理异常与未知失败码没有可用的专属资源，
+            // 统一提示「启动网络加速失败」，具体失败码写入日志；
+            // 不再拼接内部枚举名，也不再把异常堆栈弹给用户。
+            _ => Strings.CommunityFix_OnRunCatch,
+        };
+    }
+
+    /// <summary>
+    /// 服务端加速令牌获取失败时的提示：未登录时提示先登录，已登录时提示检查网络
+    /// </summary>
+    internal static string GetServerSideProxyTokenErrorMessage() =>
+        (UserService.Current.User?.Id ?? Guid.Empty) == Guid.Empty
+            ? Strings.Error_PleaseLoginWattToolKit
+            : Strings.CommunityFix_ItemsEmpty;
+
+    /// <summary>
+    /// 当前生效的代理模式：取设置值，设置值无效时回退到默认模式（与启动流程中桌面平台取值方式一致）
+    /// </summary>
+    static ProxyMode GetEffectiveProxyMode()
+    {
+        var mode = ProxySettings.ProxyMode.Value;
+        return mode.IsDefined() ? mode : defaultProxyMode;
+    }
+
+    /// <summary>
+    /// 未勾选任何加速项时，是否仍应为了脚本注入而启动代理服务
+    /// </summary>
+    /// <remarks>
+    /// 脚本注入的唯一入口是 <see cref="IReverseProxyService.Constants.LocalDomain"/>，
+    /// 而 Hosts 模式下该域名只有在存在加速项时才会写进 hosts（见本文件 Hosts 分支），
+    /// 因此 Hosts 模式下「仅脚本」启动既没有加速也没有脚本注入，只会先弹警告再弹「启动成功」。
+    /// 只有 System / PAC 等系统代理接管全部流量的模式才真的需要这个例外。
+    /// </remarks>
+    /// <param name="isEnableScript">是否启用脚本</param>
+    /// <param name="proxyMode">当前生效的代理模式</param>
+    internal static bool ShouldStartWithScriptsOnly(bool isEnableScript, ProxyMode proxyMode) =>
+        isEnableScript && proxyMode != ProxyMode.Hosts;
 
     /// <summary>
     /// 停止代理服务
@@ -464,10 +533,13 @@ partial class ProxyService
         }
         catch (OperationCanceledException)
         {
+            // 请求令牌超时：调用方会中止启动并提示用户，这里只记录原因，不弹原始异常
+            Log.Error(nameof(ProxyService), "Requesting the server-side proxy token timed out.", "获取服务端加速令牌超时");
         }
         catch (Exception ex)
         {
-            ex.LogAndShowT();
+            // 调用方会中止启动并提示用户，这里只记录原因，避免再弹一条原始异常提示
+            Log.Error(nameof(ProxyService), ex, "Failed to request the server-side proxy token.");
         }
         finally
         {

@@ -162,16 +162,20 @@
                         </DataTemplate>
                     </spp:CarouselBanner.ItemTemplate>
                 </spp:CarouselBanner>
-                <Border
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                    CornerRadius="12"
-                    IsVisible="{Binding !NavigationBanners.Count}"
-                    MinHeight="220"
-                    Padding="32">
-                    <StackPanel Spacing="8" VerticalAlignment="Center">
-                        <TextBlock Text="{x:Static spp:Strings.L10nApp_WelcomeBack}" Theme="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{x:Static spp:Strings.L10nApp_HomeLoadFailed}" TextWrapping="Wrap" />
-                    </StackPanel>
+                <!--  加载中不显示失败卡片：此前只判断横幅数量，启动时横幅为空且正在加载，
+                      用户会先看到「加载首页数据失败」。与下方文章区的处理方式保持一致。  -->
+                <Border IsHitTestVisible="False" IsVisible="{Binding !IsBannersLoading}">
+                    <Border
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="12"
+                        IsVisible="{Binding !NavigationBanners.Count}"
+                        MinHeight="220"
+                        Padding="32">
+                        <StackPanel Spacing="8" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Static spp:Strings.L10nApp_WelcomeBack}" Theme="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{x:Static spp:Strings.L10nApp_HomeLoadFailed}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
                 </Border>
                 <spp:Skeleton
                     CornerRadius="12"

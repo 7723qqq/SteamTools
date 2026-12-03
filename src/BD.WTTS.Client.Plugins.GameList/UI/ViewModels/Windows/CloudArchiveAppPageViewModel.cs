@@ -38,8 +38,11 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
 
         SteamConnectService.Current.Initialize(appid);
 
-        if (SteamConnectService.Current.IsConnectToSteam == false)
+        var isConnectToSteam = SteamConnectService.Current.IsConnectToSteam;
+        if (isConnectToSteam == false)
         {
+            // 未连接 Steam 时提示并关闭窗口即可：继续读取云存档只会再弹一条原始异常，
+            // 用户先看到「未连接」对话框、关掉后又看到一条异常提示。
             _ = NotifyNotConnectedAndCloseAsync();
         }
 
@@ -72,13 +75,24 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
         DeleteFile = ReactiveCommand.Create<SteamRemoteFile>(async remoteFile =>
         {
             var result = await MessageBox.ShowAsync(Strings.GameList_CloudArchiveDeleteTip, Title, MessageBox.Button.OKCancel);
-            if (result.IsOK())
+            if (!result.IsOK()) return;
+
+            bool deleted;
+            try
             {
-                if (remoteFile.Delete())
-                {
-                    RefreshList();
-                }
+                deleted = remoteFile.Delete();
             }
+            catch (Exception ex)
+            {
+                Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to delete the cloud archive file.");
+                deleted = false;
+            }
+
+            // 删除失败必须让用户知道：此前返回值被忽略，失败时界面没有任何反馈
+            if (deleted)
+                RefreshList();
+            else
+                Toast.Show(ToastIcon.Error, Strings.Script_FileDeleteError_.Format(remoteFile.Name));
         });
         _CloudArchivewSourceList = new SourceList<SteamRemoteFile>().AddTo(this);
 
@@ -97,35 +111,41 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
 
         //ToastService.Current.Set(Strings.Achievement_LoadData);
 
-        RefreshList();
+        if (isConnectToSteam) RefreshList();
     }
 
     public void RefreshList()
     {
-        if (!IsLoading)
-        {
-            IsLoading = true;
-            try
-            {
-                var results = ISteamworksLocalApiService.Instance.GetCloudArchiveFiles();
-                _CloudArchivewSourceList.Clear();
-                if (results.Any_Nullable())
-                    _CloudArchivewSourceList.AddRange(results);
+        if (IsLoading) return;
 
-                ISteamworksLocalApiService.Instance.GetCloudArchiveQuota(out var totalBytes, out var availBytes);
-                TotalQutoa = (int)(totalBytes / 1024 / 1024);
-                UsedQutoa = (int)(_CloudArchivewSourceList.Items.Sum(x => x.Size) / 1024 / 1024);
-            }
-            catch (Exception ex)
-            {
-                // 本方法也会在构造函数中调用，读取失败既不能卡住加载状态，也不能让异常冒泡中断窗口创建
-                Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to read the cloud archive files.");
-                Toast.Show(ToastIcon.Error, ex.Message);
-            }
-            finally
-            {
-                IsLoading = false;
-            }
+        if (!SteamConnectService.Current.IsConnectToSteam)
+        {
+            // 未连接 Steam 时读取只会抛出原始异常，改为给出明确原因
+            Toast.Show(ToastIcon.Warning, Strings.SteamNotRuning);
+            return;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var results = ISteamworksLocalApiService.Instance.GetCloudArchiveFiles();
+            _CloudArchivewSourceList.Clear();
+            if (results.Any_Nullable())
+                _CloudArchivewSourceList.AddRange(results);
+
+            ISteamworksLocalApiService.Instance.GetCloudArchiveQuota(out var totalBytes, out var availBytes);
+            TotalQutoa = (int)(totalBytes / 1024 / 1024);
+            UsedQutoa = (int)(_CloudArchivewSourceList.Items.Sum(x => x.Size) / 1024 / 1024);
+        }
+        catch (Exception ex)
+        {
+            // 本方法也会在构造函数中调用，读取失败既不能卡住加载状态，也不能让异常冒泡中断窗口创建
+            Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to read the cloud archive files.");
+            Toast.Show(ToastIcon.Error, ex.Message);
+        }
+        finally
+        {
+            IsLoading = false;
         }
     }
 
@@ -134,14 +154,26 @@ public sealed partial class CloudArchiveAppPageViewModel : WindowViewModel
         try
         {
             var result = await MessageBox.ShowAsync(Strings.GameList_CloudArchiveDeleteAllTip, Title, MessageBox.Button.OKCancel);
-            if (result.IsOK())
+            if (!result.IsOK()) return;
+
+            // 逐个删除并统计失败数量：此前返回值全部被丢弃，用户无法区分哪些存档没有删掉
+            var failed = 0;
+            foreach (var file in _CloudArchivewSourceList.Items)
             {
-                foreach (var file in _CloudArchivewSourceList.Items)
+                try
                 {
-                    file.Delete();
+                    if (!file.Delete()) failed++;
                 }
-                RefreshList();
+                catch (Exception ex)
+                {
+                    failed++;
+                    Log.Error(nameof(CloudArchiveAppPageViewModel), ex, "Unable to delete the cloud archive file.");
+                }
             }
+
+            RefreshList();
+            if (failed > 0)
+                Toast.Show(ToastIcon.Error, Strings.Script_DeleteError);
         }
         catch (Exception ex)
         {

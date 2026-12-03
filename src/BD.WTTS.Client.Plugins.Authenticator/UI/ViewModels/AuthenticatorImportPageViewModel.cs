@@ -302,183 +302,236 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
 
         var urls = ReadUrlsByFilePath(filePath);
 
-        int linenumber = 0;
-        try
+        var result = await ImportWinAuthLinesAsync(urls, async authenticatorDto =>
         {
-            string? line;
-            foreach (var url in urls)
-            {
-                linenumber++;
-                line = url;
+            // sync
+            Toast.Show(ToastIcon.Info, Strings.LocalAuth_AddAuthSyncTip, ToastLength.Short);
+            authenticatorDto.Value.Sync();
+            return await AuthenticatorHelper.SaveAuthenticator(authenticatorDto, password, isLocalProtect, verifiedWithHello);
+        });
 
-                // ignore blank lines or comments
-                line = line.Trim();
-                if (line.Length == 0 || line.IndexOf("#", StringComparison.Ordinal) == 0)
-                {
-                    continue;
-                }
-
-                // bug if there is a hash before ?
-                var hash = line.IndexOf("#", StringComparison.Ordinal);
-                var qm = line.IndexOf("?", StringComparison.Ordinal);
-                if (hash != -1 && hash < qm)
-                {
-                    line = $"{line.Substring(0, hash)}%23{line[(hash + 1)..]}";
-                }
-
-                // parse and validate URI
-                var uri = new Uri(line);
-
-                // we only support "otpauth"
-                if (uri.Scheme != "otpauth")
-                {
-                    throw new ApplicationException("Import only supports otpauth://");
-                }
-
-                // we only support totp (not hotp)
-                if (uri.Host != "totp" && uri.Host != "hotp")
-                {
-                    throw new ApplicationException("Import only supports otpauth://totp/ or otpauth://hotp/");
-                }
-
-                // get the label and optional issuer
-                string issuer = string.Empty;
-                string label = string.IsNullOrEmpty(uri.LocalPath) == false
-                    ? uri.LocalPath[1..]
-                    : string.Empty; // skip past initial /
-                int p = label.IndexOf(":", StringComparison.Ordinal);
-                if (p != -1)
-                {
-                    issuer = label.Substring(0, p);
-                    label = label[(p + 1)..];
-                }
-
-                // + aren't decoded
-                label = label.Replace("+", " ");
-
-                var query = HttpUtility.ParseQueryString(uri.Query);
-                string? secret = query["secret"];
-                if (string.IsNullOrEmpty(secret))
-                {
-                    throw new ApplicationException("Authenticator does not contain secret");
-                }
-
-                string? counter = query["counter"];
-                if (uri.Host == "hotp" && string.IsNullOrEmpty(counter))
-                {
-                    throw new ApplicationException("HOTP authenticator should have a counter");
-                }
-
-                AuthenticatorDTO authenticatorDto = new();
-
-                AuthenticatorValueDTO auth;
-                if (string.Compare(issuer, "BattleNet", StringComparison.OrdinalIgnoreCase) == 0)
-                {
-                    string? serial = query["serial"];
-                    if (string.IsNullOrEmpty(serial))
-                    {
-                        throw new ApplicationException("Battle.net Authenticator does not have a serial");
-                    }
-
-                    serial = serial.ToUpper();
-                    if (Regex.IsMatch(serial, @"^[A-Z]{2}-?[\d]{4}-?[\d]{4}-?[\d]{4}$") == false)
-                    {
-                        throw new ApplicationException("Invalid serial for Battle.net Authenticator");
-                    }
-
-                    auth = new BattleNetAuthenticator();
-                    //char[] decoded = Base32.getInstance().Decode(secret).Select(c => Convert.ToChar(c)).ToArray(); // this is hex string values
-                    //string hex = new string(decoded);
-                    //((BattleNetAuthenticator)auth).SecretKey = Authenticator.StringToByteArray(hex);
-
-                    ((BattleNetAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
-
-                    ((BattleNetAuthenticator)auth).Serial = serial;
-
-                    issuer = string.Empty;
-                }
-                else if (string.Compare(issuer, "Steam", StringComparison.OrdinalIgnoreCase) == 0)
-                {
-                    auth = new SteamAuthenticator();
-                    ((SteamAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
-                    ((SteamAuthenticator)auth).Serial = string.Empty;
-                    ((SteamAuthenticator)auth).DeviceId = query["deviceid"] ?? string.Empty;
-                    ((SteamAuthenticator)auth).SteamData = query["data"] ?? string.Empty;
-                    issuer = string.Empty;
-                }
-                else if (uri.Host == "hotp")
-                {
-                    auth = new HOTPAuthenticator();
-                    ((HOTPAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
-                    ((HOTPAuthenticator)auth).Counter = int.Parse(counter!);
-
-                    if (!string.IsNullOrEmpty(issuer))
-                    {
-                        auth.Issuer = issuer;
-                    }
-                }
-                else // if (string.Compare(issuer, "Google", true) == 0)
-                {
-                    auth = new GoogleAuthenticator();
-                    ((GoogleAuthenticator)auth).Enroll(secret);
-
-                    if (string.Compare(issuer, "Google", StringComparison.OrdinalIgnoreCase) == 0)
-                    {
-                        issuer = string.Empty;
-                    }
-                    else if (!string.IsNullOrEmpty(issuer))
-                    {
-                        auth.Issuer = issuer;
-                    }
-                }
-
-                int.TryParse(query["period"], out int period);
-                if (period != 0)
-                {
-                    auth.Period = period;
-                }
-
-                int.TryParse(query["digits"], out int digits);
-                if (digits != 0)
-                {
-                    auth.CodeDigits = digits;
-                }
-
-                if (Enum.TryParse(query["algorithm"], true, out HMACTypes hmactype))
-                {
-                    auth.HMACType = hmactype;
-                }
-
-                if (label.Length != 0)
-                {
-                    authenticatorDto.Name = issuer.Length != 0 ? issuer + " (" + label + ")" : label;
-                }
-                else if (issuer.Length != 0)
-                {
-                    authenticatorDto.Name = issuer;
-                }
-                else
-                {
-                    authenticatorDto.Name = "Imported";
-                }
-
-                authenticatorDto.Value = auth;
-
-                // sync
-                Toast.Show(ToastIcon.Info, Strings.LocalAuth_AddAuthSyncTip, ToastLength.Short);
-                authenticatorDto.Value.Sync();
-
-                if (!await AuthenticatorHelper.SaveAuthenticator(authenticatorDto, password, isLocalProtect, verifiedWithHello)) return;
-            }
+        if (result.FailedLines.Count == 0)
+        {
             Toast.Show(ToastIcon.Success, Strings.LocalAuth_AddAuthSuccess);
         }
-        catch (UriFormatException)
+        else
         {
-            Toast.Show(ToastIcon.Error, $"UriFormatException Invalid authenticator at line {linenumber}");
+            // 括号内是文件中的真实行号；没有可用的「第 N 行」资源串，数字本身与语言无关
+            Toast.Show(ToastIcon.Error, $"{Strings.L10nAuthIdle_Text080} ({string.Join(", ", result.FailedLines)})");
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>
+    /// WinAuth 导入结果
+    /// </summary>
+    /// <param name="Imported">已成功导入的令牌数量</param>
+    /// <param name="FailedLines">导入失败的行号（文件中的真实行号）</param>
+    internal readonly record struct WinAuthImportResult(int Imported, IReadOnlyList<int> FailedLines);
+
+    /// <summary>
+    /// 逐行导入 WinAuth 导出的 otpauth 链接
+    /// </summary>
+    /// <remarks>
+    /// 单行失败不能中止整份文件：此前 try 在 foreach 之外，任一行抛异常即停止后续所有行，
+    /// 保存失败时更是静默返回，用户既不知道失败在哪一行，也不知道已经导入了多少条。
+    /// </remarks>
+    /// <param name="lines">文件中的所有行</param>
+    /// <param name="save">保存单个令牌，返回 false 时该行记为失败并继续导入其余行</param>
+    /// <param name="beforeSave">保存前的处理（同步服务器时钟等），可为空</param>
+    internal static async Task<WinAuthImportResult> ImportWinAuthLinesAsync(
+        IEnumerable<string> lines,
+        Func<AuthenticatorDTO, Task<bool>> save,
+        Action<AuthenticatorDTO>? beforeSave = null)
+    {
+        var imported = 0;
+        var failedLines = new List<int>();
+        var linenumber = 0;
+        foreach (var rawLine in lines)
         {
-            Toast.Show(ToastIcon.Error, $"Error importing at line {ex.Message}");
+            linenumber++;
+
+            // ignore blank lines or comments
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            try
+            {
+                var authenticatorDto = ParseWinAuthUrl(line);
+                beforeSave?.Invoke(authenticatorDto);
+                if (!await save(authenticatorDto))
+                {
+                    failedLines.Add(linenumber);
+                    continue;
+                }
+                imported++;
+            }
+            catch (Exception ex)
+            {
+                // 记录真实行号后继续导入其余行
+                Log.Error(nameof(AuthenticatorImportPageViewModel), ex,
+                    "Could not import the authenticator at line {0}.", linenumber);
+                failedLines.Add(linenumber);
+            }
         }
+        return new(imported, failedLines);
+    }
+
+    /// <summary>
+    /// 解析单行 otpauth 链接
+    /// </summary>
+    /// <param name="line">已去除首尾空白的单行内容</param>
+    /// <exception cref="UriFormatException">内容无法解析为 URI</exception>
+    /// <exception cref="ApplicationException">不是受支持的 otpauth 令牌</exception>
+    internal static AuthenticatorDTO ParseWinAuthUrl(string line)
+    {
+        // bug if there is a hash before ?
+        var hash = line.IndexOf("#", StringComparison.Ordinal);
+        var qm = line.IndexOf("?", StringComparison.Ordinal);
+        if (hash != -1 && hash < qm)
+        {
+            line = $"{line.Substring(0, hash)}%23{line[(hash + 1)..]}";
+        }
+
+        // parse and validate URI
+        var uri = new Uri(line);
+
+        // we only support "otpauth"
+        if (uri.Scheme != "otpauth")
+        {
+            throw new ApplicationException("Import only supports otpauth://");
+        }
+
+        // we only support totp (not hotp)
+        if (uri.Host != "totp" && uri.Host != "hotp")
+        {
+            throw new ApplicationException("Import only supports otpauth://totp/ or otpauth://hotp/");
+        }
+
+        // get the label and optional issuer
+        string issuer = string.Empty;
+        string label = string.IsNullOrEmpty(uri.LocalPath) == false
+            ? uri.LocalPath[1..]
+            : string.Empty; // skip past initial /
+        int p = label.IndexOf(":", StringComparison.Ordinal);
+        if (p != -1)
+        {
+            issuer = label.Substring(0, p);
+            label = label[(p + 1)..];
+        }
+
+        // + aren't decoded
+        label = label.Replace("+", " ");
+
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        string? secret = query["secret"];
+        if (string.IsNullOrEmpty(secret))
+        {
+            throw new ApplicationException("Authenticator does not contain secret");
+        }
+
+        string? counter = query["counter"];
+        if (uri.Host == "hotp" && string.IsNullOrEmpty(counter))
+        {
+            throw new ApplicationException("HOTP authenticator should have a counter");
+        }
+
+        AuthenticatorDTO authenticatorDto = new();
+
+        AuthenticatorValueDTO auth;
+        if (string.Compare(issuer, "BattleNet", StringComparison.OrdinalIgnoreCase) == 0)
+        {
+            string? serial = query["serial"];
+            if (string.IsNullOrEmpty(serial))
+            {
+                throw new ApplicationException("Battle.net Authenticator does not have a serial");
+            }
+
+            serial = serial.ToUpper();
+            if (Regex.IsMatch(serial, @"^[A-Z]{2}-?[\d]{4}-?[\d]{4}-?[\d]{4}$") == false)
+            {
+                throw new ApplicationException("Invalid serial for Battle.net Authenticator");
+            }
+
+            auth = new BattleNetAuthenticator();
+            //char[] decoded = Base32.getInstance().Decode(secret).Select(c => Convert.ToChar(c)).ToArray(); // this is hex string values
+            //string hex = new string(decoded);
+            //((BattleNetAuthenticator)auth).SecretKey = Authenticator.StringToByteArray(hex);
+
+            ((BattleNetAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
+
+            ((BattleNetAuthenticator)auth).Serial = serial;
+
+            issuer = string.Empty;
+        }
+        else if (string.Compare(issuer, "Steam", StringComparison.OrdinalIgnoreCase) == 0)
+        {
+            auth = new SteamAuthenticator();
+            ((SteamAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
+            ((SteamAuthenticator)auth).Serial = string.Empty;
+            ((SteamAuthenticator)auth).DeviceId = query["deviceid"] ?? string.Empty;
+            ((SteamAuthenticator)auth).SteamData = query["data"] ?? string.Empty;
+            issuer = string.Empty;
+        }
+        else if (uri.Host == "hotp")
+        {
+            auth = new HOTPAuthenticator();
+            ((HOTPAuthenticator)auth).SecretKey = Base32.GetInstance().Decode(secret);
+            ((HOTPAuthenticator)auth).Counter = int.Parse(counter!);
+
+            if (!string.IsNullOrEmpty(issuer))
+            {
+                auth.Issuer = issuer;
+            }
+        }
+        else // if (string.Compare(issuer, "Google", true) == 0)
+        {
+            auth = new GoogleAuthenticator();
+            ((GoogleAuthenticator)auth).Enroll(secret);
+
+            if (string.Compare(issuer, "Google", StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                issuer = string.Empty;
+            }
+            else if (!string.IsNullOrEmpty(issuer))
+            {
+                auth.Issuer = issuer;
+            }
+        }
+
+        int.TryParse(query["period"], out int period);
+        if (period != 0)
+        {
+            auth.Period = period;
+        }
+
+        int.TryParse(query["digits"], out int digits);
+        if (digits != 0)
+        {
+            auth.CodeDigits = digits;
+        }
+
+        if (Enum.TryParse(query["algorithm"], true, out HMACTypes hmactype))
+        {
+            auth.HMACType = hmactype;
+        }
+
+        if (label.Length != 0)
+        {
+            authenticatorDto.Name = issuer.Length != 0 ? issuer + " (" + label + ")" : label;
+        }
+        else if (issuer.Length != 0)
+        {
+            authenticatorDto.Name = issuer;
+        }
+        else
+        {
+            authenticatorDto.Name = "Imported";
+        }
+
+        authenticatorDto.Value = auth;
+        return authenticatorDto;
     }
 }

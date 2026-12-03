@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
 using KeyValue = BD.SteamClient.Models.KeyValue;
 
 namespace BD.WTTS.UI.ViewModels;
@@ -406,10 +409,8 @@ public sealed class AchievementAppPageViewModel : WindowViewModel
         var refresh = false;
         try
         {
-            if (!(await MessageBox.ShowAsync(Strings.Achievement_ResetWaring_1, DisplayName, MessageBox.Button.OKCancel)).IsOK())
-                return;
-            var resetAchievements = (await MessageBox.ShowAsync(Strings.Achievement_ResetWaring_2, DisplayName, MessageBox.Button.OKCancel)).IsOK();
-            if (!(await MessageBox.ShowAsync(Strings.Achievement_ResetWaring_3, DisplayName, MessageBox.Button.OKCancel)).IsOK() || Disposed)
+            var resetAchievements = await ConfirmResetAsync();
+            if (resetAchievements is null || Disposed)
                 return;
 
             refresh = true;
@@ -420,7 +421,7 @@ public sealed class AchievementAppPageViewModel : WindowViewModel
                 Toast.Show(ToastIcon.Error, Strings.Achievement_StoreFailed);
                 return;
             }
-            if (resetAchievements)
+            if (resetAchievements.Value)
             {
                 // Never pass true to the game-wide reset: it cannot honor per-achievement restrictions.
                 var changes = allAchievements.Where(static item => item.CanEdit && item.IsAchieved)
@@ -442,6 +443,50 @@ public sealed class AchievementAppPageViewModel : WindowViewModel
             SetSaving(false);
             if (refresh) RefreshStats_Click();
         }
+    }
+
+    /// <summary>
+    /// 复位统计前的唯一一次确认
+    /// </summary>
+    /// <remarks>
+    /// 复位是不可逆操作，原先需要连续三次确认，其中第三次与第一次语义重复。
+    /// 这里合并为一次确认：正文保留最强的警告文案，「是否同时复位成就」变成同一对话框里的选项。
+    /// 选项默认不勾选，与原先第二个确认框默认取消一致，不会降低误操作防护。
+    /// </remarks>
+    /// <returns>用户取消返回 <see langword="null"/>，否则返回是否同时复位成就</returns>
+    async Task<bool?> ConfirmResetAsync()
+    {
+        var resetAchievements = new CheckBox
+        {
+            Content = Strings.Achievement_ResetWaring_2,
+            IsChecked = false,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        var content = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = Strings.Achievement_ResetWaring_1,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                new TextBlock
+                {
+                    Text = Strings.Achievement_ResetWaring_3,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 8, 0, 0),
+                },
+                resetAchievements,
+            },
+        };
+        var confirmed = await IWindowManager.Instance.ShowTaskDialogAsync(
+            new MessageBoxWindowViewModel(),
+            DisplayName,
+            pageContent: content,
+            isDialog: false,
+            isCancelButton: true);
+        return confirmed ? resetAchievements.IsChecked == true : null;
     }
 
     void SetSaving(bool value)
