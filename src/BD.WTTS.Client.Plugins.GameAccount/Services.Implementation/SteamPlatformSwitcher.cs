@@ -180,7 +180,16 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
             }
         }
 
-        await KillPlatformProcess(platform);
+        // 结束 Steam 进程失败时不能继续：运行中的 Steam 退出时会把旧的登录状态写回 loginusers.vdf，
+        // 继续写 vdf / 启动 Steam 并返回 true 会让界面弹「已经切换到账号 X」而实际没切过去。
+        // KillPlatformProcess 只在真正结束失败（Kill/WaitForExit 抛异常、IPC 失败）时返回 false，
+        // Steam 本来没在运行时返回 true；与 Basic 侧既有的 if (!killResult) return false; 对齐。
+        if (!await KillPlatformProcess(platform))
+        {
+            Toast.Show(ToastIcon.Error, Strings.Error_EndProcessFailed_.Format(platform.FullName));
+            return false;
+        }
+
         if (!string.Equals(path, platform.ExePath, StringComparison.Ordinal))
         {
             // 结束进程期间 Steam 路径被改动，继续切换会写到错误的 Steam 目录

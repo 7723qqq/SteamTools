@@ -78,6 +78,63 @@ public sealed class UX22AccountSwitchingTest
         });
     }
 
+    /// <summary>
+    /// 「取消 = 不删除」的控制流不变量：删除动作必须排在确认判定之后，且两者之间有条件跳转把守。
+    /// </summary>
+    /// <remarks>
+    /// 只断言 <see cref="ShouldDeleteAccount"/> 的谓词行为不够：把 <c>DeleteLocalUserData</c> /
+    /// <c>Accounts.Remove</c> / <c>SteamUsers.RemoveKey</c> 挪到确认判定之前，现有的调用次数与实参断言仍然通过。
+    /// </remarks>
+    [Test]
+    public void DeletingIsGuardedByTheConfirmationResult()
+    {
+        var method = SteamMethod("DeleteAccountInfo");
+        var confirm = FindCall(method, "ShowAsync");
+        var decide = FindCall(method, "ShouldDeleteAccount");
+        var deleteUserData = FindCall(method, "DeleteLocalUserData");
+        var removeAccount = FindCall(method, "Remove");
+        var removeKey = FindCall(method, "RemoveKey");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirm, Is.GreaterThan(0), "删除账号必须先弹确认框。");
+            Assert.That(decide, Is.GreaterThan(confirm), "确认结果必须先经过 ShouldDeleteAccount 判定。");
+            Assert.That(deleteUserData, Is.GreaterThan(decide), "移除 loginusers.vdf 记录必须排在确认判定之后。");
+            Assert.That(removeAccount, Is.GreaterThan(decide), "从账号列表移除必须排在确认判定之后。");
+            Assert.That(removeKey, Is.GreaterThan(decide), "从 Steam 用户缓存移除必须排在确认判定之后。");
+            Assert.That(FindConditionalBranch(method, decide, deleteUserData), Is.Not.Null,
+                "确认判定与删除之间必须有条件跳转，否则取消时仍会执行删除。");
+        });
+    }
+
+    /// <summary>
+    /// 结束 Steam 进程失败时必须在写 vdf / 启动 Steam 之前中止并提示。
+    /// </summary>
+    [Test]
+    public void SteamSwitchAbortsBeforeWritingWhenKillingSteamFails()
+    {
+        var method = SteamMethod("SwapToAccountCore");
+        var kill = FindCall(method, "KillPlatformProcess");
+        var setUser = FindCall(method, "SetSteamCurrentUserAsync");
+        var updateUserData = FindCall(method, "UpdateLocalUserData");
+        var run = FindCall(method, "RunPlatformProcess");
+        // 三个写入动作都不存在时用 int.MaxValue 兜底，让下面的断言给出可读的失败信息而不是抛 InvalidOperationException
+        var firstWrite = new[] { setUser, updateUserData, run }.Where(static offset => offset > 0)
+            .DefaultIfEmpty(int.MaxValue).Min();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(kill, Is.GreaterThan(0), "切换必须先结束 Steam 进程。");
+            Assert.That(setUser, Is.GreaterThan(kill), "写 AutoLoginUser 必须排在结束进程之后。");
+            Assert.That(updateUserData, Is.GreaterThan(kill), "写 loginusers.vdf 必须排在结束进程之后。");
+            Assert.That(run, Is.GreaterThan(kill), "启动 Steam 必须排在结束进程之后。");
+            Assert.That(FindConditionalBranch(method, kill, firstWrite), Is.Not.Null,
+                "结束进程的结果必须被判断，否则失败时仍会写 vdf 并启动 Steam。");
+            Assert.That(FindCall(method, "get_Error_EndProcessFailed_", kill, firstWrite), Is.GreaterThan(0),
+                "结束进程失败必须提示 Error_EndProcessFailed_（与 Basic 侧同一条资源）。");
+        });
+    }
+
     static bool ShouldDeleteAccount(MessageBox.Result confirmResult, string? pathBeforeConfirm, string? pathAfterConfirm)
     {
         var method = typeof(SteamPlatformSwitcher).GetMethod("ShouldDeleteAccount",
@@ -119,12 +176,48 @@ public sealed class UX22AccountSwitchingTest
     /// <summary>
     /// 返回方法体里第一个对指定名称方法的调用指令偏移，没有则返回 -1。
     /// </summary>
-    static int FindCall(MethodInfo method, string calleeName)
+    /// <param name="afterOffset">只接受偏移大于该值的调用，默认 -1 即不限制。</param>
+    /// <param name="beforeOffset">只接受偏移小于该值的调用。</param>
+    static int FindCall(MethodInfo method, string calleeName, int afterOffset = -1, int beforeOffset = int.MaxValue)
     {
         foreach (var (offset, callee) in EnumerateCalls(method))
-            if (callee.Name == calleeName)
+            if (callee.Name == calleeName && offset > afterOffset && offset < beforeOffset)
                 return offset;
         return -1;
+    }
+
+    /// <summary>
+    /// 返回 (afterOffset, beforeOffset) 区间内第一个条件跳转指令的偏移，没有则返回 null。
+    /// </summary>
+    /// <remarks>
+    /// 只认 brfalse/brtrue（短与长两种形式），并要求跳转目标落在方法体内，藉此过滤掉操作数字节造成的误判。
+    /// </remarks>
+    static int? FindConditionalBranch(MethodInfo method, int afterOffset, int beforeOffset)
+    {
+        var il = method.GetMethodBody()!.GetILAsByteArray()!;
+        for (var i = afterOffset + 1; i < beforeOffset && i + 1 < il.Length; i++)
+        {
+            int target;
+            switch (il[i])
+            {
+                case 0x2C: // brfalse.s
+                case 0x2D: // brtrue.s
+                    target = i + 2 + (sbyte)il[i + 1];
+                    break;
+                case 0x39: // brfalse
+                case 0x3A: // brtrue
+                    if (i + 5 > il.Length) return null;
+                    target = i + 5 + BitConverter.ToInt32(il, i + 1);
+                    break;
+                default:
+                    continue;
+            }
+
+            if (target >= 0 && target <= il.Length)
+                return i;
+        }
+
+        return null;
     }
 
     static byte CallPrecedingByte(MethodInfo method, int callOffset)
