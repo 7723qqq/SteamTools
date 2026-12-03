@@ -114,6 +114,20 @@ public sealed partial class AcceleratorPageViewModel
         }
     }
 
+    /// <summary>
+    /// 环境检查失败时展示给用户的文本
+    /// </summary>
+    /// <param name="e">环境检查过程中捕获的异常</param>
+    /// <remarks>
+    /// <para>
+    /// <c>string.Format</c> 对异常实参调用 <see cref="object.ToString"/>，会把整条堆栈（方法名、参数签名、
+    /// 源文件路径与行号）送进应用内对话框。此处只取 <see cref="Exception.Message"/>，
+    /// 完整异常由调用方写入日志。
+    /// </para>
+    /// </remarks>
+    internal static string GetEnvironmentCheckErrorMessage(Exception e)
+        => string.Format(Strings.L10nAccel_125, e.Message);
+
 #if LINUX
 
     static Process StartEnvironmentCheck()
@@ -143,7 +157,9 @@ public sealed partial class AcceleratorPageViewModel
         }
         catch (Exception e)
         {
-            MessageBox.Show(string.Format(Strings.L10nAccel_125, e));
+            // 完整异常只写日志，弹给用户的文本不含堆栈
+            Log.Error(nameof(AcceleratorPageViewModel), e, "EnvironmentCheck Error");
+            MessageBox.Show(GetEnvironmentCheckErrorMessage(e));
             return false;
         }
     }
@@ -158,7 +174,9 @@ public sealed partial class AcceleratorPageViewModel
         }
         catch (Exception e)
         {
-            MessageBox.Show(string.Format(Strings.L10nAccel_125, e));
+            // 完整异常只写日志，弹给用户的文本不含堆栈
+            Log.Error(nameof(AcceleratorPageViewModel), e, "EnvironmentCheckAsync Error");
+            MessageBox.Show(GetEnvironmentCheckErrorMessage(e));
             return false;
         }
     }
