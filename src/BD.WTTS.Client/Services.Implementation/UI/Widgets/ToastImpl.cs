@@ -43,12 +43,31 @@ public static class DisplayLayerHelper
     /// </summary>
     public const int MaxTextLength = 300;
 
+    /// <summary>
+    /// Toast 最小停留时间（毫秒），与透传前固定的 5 秒一致
+    /// </summary>
+    /// <remarks>
+    /// <see cref="BD.Common.Enums.ToastLength"/> 的 Short(2000) / Long(3500) 都比透传前的固定 5 秒短，
+    /// 因此显示层把停留时间抬到不低于该下限；显式传入的更长时长仍然生效。
+    /// 代价是 Short 与 Long 在显示层不再有区别。
+    /// </remarks>
+    public const int MinDurationMilliseconds = 5000;
+
     const string ellipsis = "…";
     const string redactedDirectory = "…";
 
     static readonly char[] pathSeparators = { '/', '\\' };
 
-    static readonly Regex stackFrameRegex = new(@"^(?:--->\s*)?at\s+[A-Za-z_][A-Za-z0-9_.<>\[\]`+\-]*\s*\(", RegexOptions.Compiled);
+    /// <summary>
+    /// 堆栈帧行：<c>at [修饰符/返回类型...] 命名空间.类型.方法(参数) [in 路径:line N]</c>
+    /// </summary>
+    /// <remarks>
+    /// 标识符允许 <c>&lt;Module&gt;</c>、<c>&lt;&lt;Main&gt;$&gt;g__Local|0_1</c> 这类编译器生成的名字，
+    /// 并允许 <c>at async Task Foo.Bar()</c> 这种带修饰符与返回类型的形态；
+    /// 最后一个标识符必须紧跟 <c>(</c>（真实帧从不带空格），
+    /// 避免把 <c>at Home (please check the cable)</c> 这类非堆栈英文提示整条删掉。
+    /// </remarks>
+    static readonly Regex stackFrameRegex = new(@"^(?:--->\s*)?at\s+(?:[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\s+)*[A-Za-z_<][A-Za-z0-9_.<>\[\]`+\-$|]*\(", RegexOptions.Compiled);
     static readonly Regex stackTraceEndRegex = new(@"^---\s*End of (?:inner exception )?stack trace\s*---$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     static readonly Regex frameSourceRegex = new(@"^in\s+\S+:line\s+\d+$", RegexOptions.Compiled);
     static readonly Regex memberNameErrorRegex = new(@"^[A-Za-z_][A-Za-z0-9_.<>\[\]`+\-]*\s+Error$", RegexOptions.Compiled);
@@ -62,10 +81,13 @@ public static class DisplayLayerHelper
     /// </summary>
     /// <param name="text">原始文本</param>
     /// <param name="maxLength">长度上限</param>
-    /// <returns>消毒后的文本，原始文本为空或消毒后没有可展示内容时返回空字符串</returns>
+    /// <returns>
+    /// 消毒后的文本；输入为 <see langword="null"/> 或空字符串时返回空字符串，
+    /// 非空输入必定返回非空文本（消毒不会让提示消失）
+    /// </returns>
     public static string SanitizeText(string? text, int maxLength = MaxTextLength)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrEmpty(text))
             return string.Empty;
 
         return Truncate(SanitizeCore(text), maxLength);
@@ -76,14 +98,15 @@ public static class DisplayLayerHelper
     /// </summary>
     /// <param name="duration">毫秒时长，<see langword="null"/> 表示沿用默认时长</param>
     /// <returns>
-    /// <see langword="null"/> 表示沿用 <c>Notification</c> 的默认时长；
-    /// <see cref="TimeSpan.Zero"/> 表示不自动关闭（非正数时长同样按此处理，避免 <c>Task.Delay</c> 抛异常）
+    /// <see langword="null"/> 表示沿用 <c>Notification</c> 的默认时长（5 秒）；
+    /// <see cref="TimeSpan.Zero"/> 表示不自动关闭（非正数时长同样按此处理，避免 <c>Task.Delay</c> 抛异常）；
+    /// 其余时长不低于 <see cref="MinDurationMilliseconds"/>，显式传入的更长时长仍然生效
     /// </returns>
     public static TimeSpan? ToExpiration(int? duration) => duration switch
     {
         null => null,
         <= 0 => TimeSpan.Zero,
-        _ => TimeSpan.FromMilliseconds(duration.Value),
+        _ => TimeSpan.FromMilliseconds(Math.Max(duration.Value, MinDurationMilliseconds)),
     };
 
     static string SanitizeCore(string text)
@@ -121,7 +144,34 @@ public static class DisplayLayerHelper
         }
 
         var result = changed ? string.Join("\n", kept) : text;
+
+        // 消毒不得把非空输入变成空文本，否则 Toast 会静默消失、确认类对话框会被当成取消
+        if (result.Length == 0)
+            result = GetFallbackText(text, lines);
+
         return RedactPaths(result);
+    }
+
+    /// <summary>
+    /// 消毒结果为空时的兜底：优先保留第一条不是堆栈帧的行（异常类型 + 消息那一行），
+    /// 全部行都是帧时保留第一行（路径仍会脱敏），完整原文仍由调用方写入日志
+    /// </summary>
+    static string GetFallbackText(string text, string[] lines)
+    {
+        string? firstNonEmpty = null;
+
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0)
+                continue;
+
+            firstNonEmpty ??= trimmed;
+            if (!IsStackTraceLine(trimmed))
+                return trimmed;
+        }
+
+        return firstNonEmpty ?? text;
     }
 
     static bool IsStackTraceLine(string trimmed)

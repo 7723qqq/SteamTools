@@ -137,8 +137,9 @@ public static partial class MessageBox
 
         if (text.Length == 0)
         {
-            // 没有可展示内容时不弹空白对话框，按取消返回以免确认破坏性操作
-            Log.Warn(TAG, "消息框文本为空或消毒后没有可展示内容，原始文本: {0}", messageBoxText);
+            // 只有原始文本本身为空才会走到这里（消毒不会让非空文本变成空）：
+            // 不弹空白对话框，按取消返回以免确认破坏性操作
+            Log.Warn(TAG, "消息框文本为空，没有可展示内容");
             return Result.Cancel;
         }
 

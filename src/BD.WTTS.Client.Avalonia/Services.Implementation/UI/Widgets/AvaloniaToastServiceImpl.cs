@@ -72,7 +72,8 @@ sealed class AvaloniaToastServiceImpl : IToastService
 
         if (sanitized.Length == 0)
         {
-            Log.Warn(TAG, "Toast 文本为空或消毒后没有可展示内容，原始文本: {0}", text);
+            // 只有原始文本本身为空才会走到这里，消毒不会让非空文本变成空
+            Log.Warn(TAG, "Toast 文本为空，没有可展示内容");
             return;
         }
 

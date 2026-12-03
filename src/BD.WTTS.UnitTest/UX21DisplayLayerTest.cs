@@ -20,11 +20,14 @@ namespace BD.WTTS.UnitTest;
 [NonParallelizable]
 public sealed class UX21DisplayLayerTest
 {
-    readonly UX21FakeWindowManager windowManager = new();
+    UX21FakeWindowManager windowManager = new();
 
     [SetUp]
     public void SetupIocFallback()
     {
+        // NUnit 默认每个夹具共用一个实例，计数类断言必须每个用例重置
+        windowManager = new UX21FakeWindowManager();
+
         // WindowViewModel 的字段初始化会解析 IWindowManager，Ioc 未配置或未注册时走 Fallback
         Ioc.Fallback = (type, _) => type switch
         {
@@ -84,9 +87,87 @@ public sealed class UX21DisplayLayerTest
     public void FrameSourceLinesAreStripped()
         => Assert.That(DisplayLayerHelper.SanitizeText("读取失败\n   in C:\\src\\Foo.cs:line 42"), Is.EqualTo("读取失败"));
 
+    /// <summary>
+    /// 用真实运行时的 <c>ex.ToString()</c> 锁定帧形态：本地函数（<c>&lt;Method&gt;g__Local|0_1</c>）、
+    /// 异步方法、内部异常与空消息。帧行必须整条剥离，方法名、文件名、行号都不得外泄。
+    /// </summary>
     [Test]
-    public void TextWithOnlyStackFramesBecomesEmpty()
-        => Assert.That(DisplayLayerHelper.SanitizeText("   at Foo.Bar()\n   at Baz.Qux()"), Is.Empty);
+    public async Task RealExceptionToStringFramesAreStripped()
+    {
+        var localFunction = DisplayLayerHelper.SanitizeText(CaptureToString(ThrowFromLocalFunction));
+        var asyncMethod = DisplayLayerHelper.SanitizeText(await CaptureToStringAsync(ThrowFromAsyncMethodAsync));
+        var inner = DisplayLayerHelper.SanitizeText(CaptureToString(() => throw new InvalidOperationException("外层", new ArgumentException(string.Empty))));
+
+        Assert.Multiple(() =>
+        {
+            AssertNoFrameLinesRemain(localFunction);
+            AssertNoFrameLinesRemain(asyncMethod);
+            AssertNoFrameLinesRemain(inner);
+
+            Assert.That(localFunction, Is.EqualTo("本地函数失败"));
+            Assert.That(asyncMethod, Is.EqualTo("异步失败"));
+            // 内层异常没有消息，保留异常类型那一行
+            Assert.That(inner, Is.EqualTo("外层\nSystem.ArgumentException"));
+        });
+    }
+
+    /// <summary>
+    /// 编译器生成的帧名与带修饰符 / 返回类型的帧形态在真实运行时里不一定会出现在本测试中，用样例锁定。
+    /// </summary>
+    [TestCase("   at Program.<<Main>$>g__ThrowAsync|0_1() in C:\\src\\Program.cs:line 8")]
+    [TestCase("   at <Module>.BD.WTTS.Foo.Bar()")]
+    [TestCase("   at async Task BD.WTTS.Foo.Bar()")]
+    [TestCase("   at async System.Threading.Tasks.Task<System.Int32> BD.WTTS.Foo.Bar()")]
+    public void CompilerGeneratedAndAsyncFramesAreStripped(string frame)
+        => Assert.That(DisplayLayerHelper.SanitizeText($"启动失败\n{frame}"), Is.EqualTo("启动失败"), frame);
+
+    /// <summary>
+    /// 非堆栈英文提示不能被整条删掉：标识符与 <c>(</c> 之间有空白，真实帧从不这样。
+    /// </summary>
+    [Test]
+    public void NonStackTraceEnglishSentenceIsKept()
+    {
+        const string sentence = "at Home (please check the cable)";
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(DisplayLayerHelper.SanitizeText(sentence), Is.EqualTo(sentence));
+            Assert.That(DisplayLayerHelper.SanitizeText($"{sentence}\n   at BD.WTTS.Foo.Bar() in C:\\src\\Foo.cs:line 42"),
+                Is.EqualTo(sentence));
+        });
+    }
+
+    /// <summary>
+    /// 消毒不得让非空输入变成空文本：否则 Toast 会静默消失、确认类对话框会被当成取消。
+    /// </summary>
+    [TestCase("   at Foo.Bar()\n   at Baz.Qux()")]
+    [TestCase("System.Exception: \n   at Foo.Bar()")]
+    [TestCase("System.ArgumentException")]
+    [TestCase("   ")]
+    [TestCase("\n\n")]
+    public void NonEmptyInputNeverBecomesEmpty(string text)
+        => Assert.That(DisplayLayerHelper.SanitizeText(text), Is.Not.Empty, text);
+
+    /// <summary>
+    /// 全部行都是堆栈帧时保留第一行（路径仍脱敏），完整原文仍进日志。
+    /// </summary>
+    [Test]
+    public void TextWithOnlyStackFramesKeepsTheFirstFrame()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(DisplayLayerHelper.SanitizeText("   at Foo.Bar()\n   at Baz.Qux()"), Is.EqualTo("at Foo.Bar()"));
+            Assert.That(DisplayLayerHelper.SanitizeText("   at Foo.Bar() in C:\\src\\Foo.cs:line 42"),
+                Is.EqualTo("at Foo.Bar() in …\\Foo.cs:line 42"));
+        });
+    }
+
+    /// <summary>
+    /// 只有异常类型名（冒号后没有消息）的行在消毒后为空时，保留"异常类型 + 消息"那一行。
+    /// </summary>
+    [Test]
+    public void TypeOnlyLineIsKeptWhenNothingElseRemains()
+        => Assert.That(DisplayLayerHelper.SanitizeText("System.Exception: \n   at Foo.Bar()"), Is.EqualTo("System.Exception:"));
 
     [Test]
     public void WindowsPathsKeepOnlyTheFileName()
@@ -142,9 +223,13 @@ public sealed class UX21DisplayLayerTest
 
     [TestCase(null)]
     [TestCase("")]
-    [TestCase("   ")]
     public void EmptyTextReturnsEmpty(string? text)
         => Assert.That(DisplayLayerHelper.SanitizeText(text), Is.Empty);
+
+    [TestCase("   ")]
+    [TestCase("\n\n")]
+    public void WhitespaceOnlyTextIsPreserved(string text)
+        => Assert.That(DisplayLayerHelper.SanitizeText(text), Is.EqualTo(text));
 
     #endregion
 
@@ -154,10 +239,15 @@ public sealed class UX21DisplayLayerTest
     public void NullDurationKeepsTheDefaultExpiration()
         => Assert.That(DisplayLayerHelper.ToExpiration(null), Is.Null);
 
-    [TestCase(2000)]
-    [TestCase(3500)]
-    public void DurationIsConvertedToMilliseconds(int duration)
-        => Assert.That(DisplayLayerHelper.ToExpiration(duration), Is.EqualTo(TimeSpan.FromMilliseconds(duration)));
+    /// <summary>
+    /// 显示层最小停留下限 5000ms（与透传前的固定时长一致），显式传入的更长时长仍然生效。
+    /// </summary>
+    [TestCase(2000, 5000)]
+    [TestCase(3500, 5000)]
+    [TestCase(5000, 5000)]
+    [TestCase(8000, 8000)]
+    public void DurationIsRaisedToTheMinimum(int duration, int expected)
+        => Assert.That(DisplayLayerHelper.ToExpiration(duration), Is.EqualTo(TimeSpan.FromMilliseconds(expected)));
 
     /// <summary>
     /// 非正数时长按 <see cref="TimeSpan.Zero"/>（不自动关闭）处理，
@@ -170,20 +260,25 @@ public sealed class UX21DisplayLayerTest
 
     /// <summary>
     /// <c>SnackbarManager</c> 用换算结果构造 <see cref="Notification"/>，
-    /// <see langword="null"/> 时沿用 Avalonia 的 5 秒默认值（修复前所有提示都固定 5 秒）。
+    /// <see langword="null"/> 时沿用 Avalonia 的 5 秒默认值；
+    /// Short(2000) 与 Long(3500) 在显示层都被抬到下限，区分在显示层失效。
     /// </summary>
     [Test]
     public void ToastLengthValuesReachTheNotificationExpiration()
     {
+        var minExpiration = TimeSpan.FromMilliseconds(DisplayLayerHelper.MinDurationMilliseconds);
         var longNotification = new Notification(null, "x", AvaNotificationType.Information, DisplayLayerHelper.ToExpiration((int)ToastLength.Long));
         var shortNotification = new Notification(null, "x", AvaNotificationType.Information, DisplayLayerHelper.ToExpiration((int)ToastLength.Short));
         var defaultNotification = new Notification(null, "x", AvaNotificationType.Information, DisplayLayerHelper.ToExpiration(null));
+        var explicitLonger = new Notification(null, "x", AvaNotificationType.Information, DisplayLayerHelper.ToExpiration(8000));
 
         Assert.Multiple(() =>
         {
-            Assert.That(longNotification.Expiration, Is.EqualTo(TimeSpan.FromMilliseconds(3500)));
-            Assert.That(shortNotification.Expiration, Is.EqualTo(TimeSpan.FromMilliseconds(2000)));
+            Assert.That(minExpiration, Is.EqualTo(TimeSpan.FromSeconds(5)));
+            Assert.That(longNotification.Expiration, Is.EqualTo(minExpiration));
+            Assert.That(shortNotification.Expiration, Is.EqualTo(minExpiration));
             Assert.That(defaultNotification.Expiration, Is.EqualTo(TimeSpan.FromSeconds(5)));
+            Assert.That(explicitLonger.Expiration, Is.EqualTo(TimeSpan.FromMilliseconds(8000)));
         });
     }
 
@@ -238,12 +333,28 @@ public sealed class UX21DisplayLayerTest
     }
 
     /// <summary>
-    /// 消毒后没有可展示内容时不弹空白对话框，按取消返回以免确认破坏性操作。
+    /// 全部行都是堆栈帧时仍要弹窗（保留首行），不能让确认类对话框被当成取消。
     /// </summary>
     [Test]
-    public async Task ShowAsyncDoesNotShowAnEmptyDialog()
+    public async Task ShowAsyncKeepsTextWhenEverythingLooksLikeFrames()
     {
-        var result = await MessageBox.ShowAsync("   at Foo.Bar()\n   at Baz.Qux()", "标题");
+        var result = await MessageBox.ShowAsync("   at Foo.Bar()\n   at Baz.Qux()", "标题", MessageBox.Button.OKCancel);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(MessageBox.Result.OK));
+            Assert.That(windowManager.ShowTaskDialogCount, Is.EqualTo(1));
+            Assert.That(windowManager.LastViewModel?.Content, Is.EqualTo("at Foo.Bar()"));
+        });
+    }
+
+    /// <summary>
+    /// 只有原始文本本身为空才不弹对话框，按取消返回以免确认破坏性操作。
+    /// </summary>
+    [Test]
+    public async Task ShowAsyncDoesNotShowADialogForEmptyText()
+    {
+        var result = await MessageBox.ShowAsync(string.Empty, "标题");
 
         Assert.Multiple(() =>
         {
@@ -253,6 +364,61 @@ public sealed class UX21DisplayLayerTest
     }
 
     #endregion
+
+    static void AssertNoFrameLinesRemain(string sanitized)
+    {
+        var lines = sanitized.Replace("\r\n", "\n").Split('\n');
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lines.Any(x => x.TrimStart().StartsWith("at ", StringComparison.Ordinal)), Is.False, sanitized);
+            Assert.That(sanitized, Does.Not.Contain("g__"), sanitized);
+            Assert.That(sanitized, Does.Not.Contain(":line "), sanitized);
+        });
+    }
+
+    static string CaptureToString(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            return ex.ToString();
+        }
+
+        Assert.Fail("未抛出异常");
+        return string.Empty;
+    }
+
+    static async Task<string> CaptureToStringAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            return ex.ToString();
+        }
+
+        Assert.Fail("未抛出异常");
+        return string.Empty;
+    }
+
+    static void ThrowFromLocalFunction()
+    {
+        Throw();
+
+        static void Throw() => throw new InvalidOperationException("本地函数失败");
+    }
+
+    static async Task ThrowFromAsyncMethodAsync()
+    {
+        await Task.Yield();
+        throw new InvalidOperationException("异步失败");
+    }
 
     sealed class UX21FakeWindowManager : IWindowManager
     {
