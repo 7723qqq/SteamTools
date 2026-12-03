@@ -96,36 +96,4 @@ public static class ApiRspImplHandleUIExtensions
         }
         return true;
     }
-
-    /// <summary>
-    /// UI 上处理 <see cref="ApiRspImpl{TContent}"/>，失败时显示错误消息，Content 允许为 <see langword="null"/>
-    /// </summary>
-    /// <typeparam name="TContent"></typeparam>
-    /// <param name="apiRsp"></param>
-    /// <param name="content"></param>
-    /// <param name="icon"></param>
-    /// <param name="errorAppendText"></param>
-    /// <param name="errorFormat"></param>
-    /// <returns></returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool HandleUIAllowNull<TContent>(this ApiRsp<TContent> apiRsp,
-       out TContent? content, ToastIcon icon = ToastIcon.Error, string? errorAppendText = null, string? errorFormat = null)
-    {
-        //var isDisplayed = apiRsp.IsDisplayed;
-        //apiRsp.IsDisplayed = true;
-        if (!apiRsp.IsSuccess)
-        {
-            content = default;
-            //if (!isDisplayed)
-            //{
-            IApiRsp apiRsp1 = apiRsp;
-            var message = apiRsp1.GetMessageByFormat(errorFormat!, errorAppendText);
-            Toast.Show(icon, message);
-            apiRsp.LogError(message);
-            //}
-            return false;
-        }
-        content = apiRsp.Content;
-        return true;
-    }
 }

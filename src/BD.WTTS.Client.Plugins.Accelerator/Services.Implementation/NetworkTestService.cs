@@ -12,7 +12,6 @@ internal partial class NetworkTestService : INetworkTestService
     internal const string DEFAULT_TESTSERVER_HOSTNAME = "stun.miwifi.com";
 
     const int DEFAULT_PORT = 3478;
-    const int DEFAULT_TLSPORT = 5349;
 
     // 默认端口号
     const int DEFAULT_TESTSTUN3489_PORT = DEFAULT_PORT;
@@ -994,15 +993,6 @@ internal partial class NetworkTestService : INetworkTestService
             {
                 throw new NotImplementedException();
             }
-        }
-
-        internal enum DnsRecordClass : ushort
-        {
-            Internet = 1,     // Internet(IN)
-            Chaos = 3,        // Chaos(CH)
-            Hesiod = 4,       // Hesiod(HS)
-            QCLASSNONE = 254, // QCLASS NONE
-            QCLASSANY = 255,  // QCLASS * (ANY)
         }
 
         // 域名系统记录类型 (省略了有些未使用的类型)

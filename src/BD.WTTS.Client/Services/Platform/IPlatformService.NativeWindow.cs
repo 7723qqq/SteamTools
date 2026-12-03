@@ -91,11 +91,3 @@ partial interface IPlatformService
 
 #endif
 }
-
-#if DEBUG
-[Obsolete("use IPlatformService", true)]
-public interface INativeWindowApiService
-{
-
-}
-#endif

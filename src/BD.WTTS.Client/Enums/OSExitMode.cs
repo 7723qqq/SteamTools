@@ -30,8 +30,3 @@ public enum OSExitMode : byte
     /// </summary>
     Logout,
 }
-
-#if DEBUG
-[Obsolete("use OSExitMode", true)]
-public enum SystemEndMode { }
-#endif

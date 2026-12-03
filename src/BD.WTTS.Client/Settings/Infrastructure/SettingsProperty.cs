@@ -26,13 +26,6 @@ public class SettingsProperty<TValue, [DynamicallyAccessedMembers(DynamicallyAcc
         Default = @default;
         (getter, setter) = SettingsPropertyAccessors<TSettings, TValue?>.Get(PropertyName);
         monitor = Ioc.Get<IOptionsMonitor<TSettings>>();
-#if DEBUG
-        switch (propertyName)
-        {
-            case "WindowSizePositions":
-                break;
-        }
-#endif
         this.value = getter(monitor.CurrentValue);
         SetProperties(settingsType, propertyName);
         disposable = monitor.OnChange(OnChange);
