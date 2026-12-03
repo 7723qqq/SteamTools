@@ -22,17 +22,28 @@ public sealed class AvaloniaFilePickerFileTypeFilter : IFilePickerFileType
     IEnumerable<string>? IFilePickerFileType.GetPlatformFileType(Platform platform)
     {
         foreach (var value in Values)
-        {
-            if (value.Patterns != null)
-                foreach (var item in value.Patterns)
-                    yield return item;
-            if (value.MimeTypes != null)
-                foreach (var item in value.MimeTypes)
-                    yield return item;
-            if (value.AppleUniformTypeIdentifiers != null)
-                foreach (var item in value.AppleUniformTypeIdentifiers)
-                    yield return item;
-        }
+            foreach (var item in EnumeratePlatformFileType(value.Patterns, value.MimeTypes, value.AppleUniformTypeIdentifiers))
+                yield return item;
+    }
+
+    /// <summary>
+    /// 按 模式 → MIME → Apple UTI 的顺序展开一个文件类型，
+    /// Avalonia 存储提供程序一侧的包装类型共用同一份展开逻辑
+    /// </summary>
+    public static IEnumerable<string> EnumeratePlatformFileType(
+        IReadOnlyList<string>? patterns,
+        IReadOnlyList<string>? mimeTypes,
+        IReadOnlyList<string>? appleUniformTypeIdentifiers)
+    {
+        if (patterns != null)
+            foreach (var item in patterns)
+                yield return item;
+        if (mimeTypes != null)
+            foreach (var item in mimeTypes)
+                yield return item;
+        if (appleUniformTypeIdentifiers != null)
+            foreach (var item in appleUniformTypeIdentifiers)
+                yield return item;
     }
 
     public readonly record struct Item
