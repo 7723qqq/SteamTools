@@ -30,7 +30,10 @@ namespace BD.WTTS.Services.Implementation
             }
             catch (Exception e)
             {
-                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateCheckError, e));
+                // string.Format 对异常实参调用 ToString()，会把整条堆栈弹给用户；
+                // 完整异常（带堆栈）只写日志，提示里只放用户可读的异常消息
+                Log.Error(TAG, e, nameof(IsCertificateInstalledCore));
+                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateCheckError, e.Message));
                 return false;
             }
         }
@@ -124,7 +127,10 @@ namespace BD.WTTS.Services.Implementation
             }
             catch (Exception e)
             {
-                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateInstallError, e));
+                // string.Format 对异常实参调用 ToString()，会把整条堆栈弹给用户；
+                // 完整异常（带堆栈）只写日志，提示里只放用户可读的异常消息
+                Log.Error(TAG, e, nameof(TrustRootCertificateCore));
+                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateInstallError, e.Message));
                 return false;
             }
         }
@@ -163,7 +169,10 @@ namespace BD.WTTS.Services.Implementation
             }
             catch (Exception e)
             {
-                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateRemoveError, e));
+                // string.Format 对异常实参调用 ToString()，会把整条堆栈弹给用户；
+                // 完整异常（带堆栈）只写日志，提示里只放用户可读的异常消息
+                Log.Error(TAG, e, nameof(RemoveCertificate));
+                Toast.Show(ToastIcon.Error, string.Format(Strings.L10nCore_CertificateRemoveError, e.Message));
                 return;
             }
         }
