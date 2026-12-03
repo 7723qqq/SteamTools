@@ -10,6 +10,18 @@ static class NativeAotPublisher
 {
     const string Accelerator = "modules/Accelerator/Steam++.Accelerator.exe";
 
+    const string AotInstallerScript = "packaging/watt-toolkit-aot.nsi";
+
+    /// <summary>
+    /// Native AOT 打包入口（7z / EXE 安装包 / MSIX）。
+    /// <para>
+    /// 当前状态：<b>本方法没有任何调用方</b>。它唯一的调用方 <c>Commands/INativeAotPublishCommand.cs</c>
+    /// 与 EXE 安装包脚本 <c>packaging/watt-toolkit-aot.nsi</c> 都在上游提交 786442b
+    /// （✨ 统一 JIT 和 Native AOT 发布与安装流程）中被删除，现行安装包改由 <see cref="NsisInstaller"/> 生成。
+    /// 因此 <c>exe</c> 分支今天不可达；这里保留代码，但 <see cref="BuildInstaller"/> 会先校验脚本存在，
+    /// 不会把不存在的路径交给 makensis。是否连同本方法一起移除，需发布流程负责人决定。
+    /// </para>
+    /// </summary>
     internal static void Publish(string[] rids, string[] formats, string? output, string? makensis, string? thumbprint)
     {
         if (!OperatingSystem.IsWindows())
@@ -156,6 +168,9 @@ static class NativeAotPublisher
 
     static void BuildInstaller(string makensis, string root, string work, string output, string rid, AppPublishFileInfo[] files)
     {
+        // 先校验安装包脚本存在，绝不把不存在的路径交给 makensis（见 ResolveAotInstallerScript）。
+        var script = ResolveAotInstallerScript(root);
+
         static string Encode(string path) => path.Replace("$", "$$", StringComparison.Ordinal);
         using (var include = new StreamWriter(Path.Combine(work, "payload.nsh"), false, new UTF8Encoding(true)))
         {
@@ -183,7 +198,34 @@ static class NativeAotPublisher
         }
         Run(makensis, work, "/NOCD", "/NOCONFIG", "/INPUTCHARSET", "UTF8", "/V2", "/WX",
             $"/DAPP_VERSION={AssemblyInfo.FileVersion}", $"/DAPP_ARCH={rid[4..]}", $"/DOUTPUT={Path.GetRelativePath(work, output)}",
-            Path.Combine(root, "packaging/watt-toolkit-aot.nsi"));
+            script);
+    }
+
+    /// <summary>
+    /// 解析并校验 Native AOT 的 NSIS 安装包脚本。
+    /// <para>
+    /// 该脚本已在上游提交 786442b 中删除，所以这里必然抛出 <see cref="FileNotFoundException"/>。
+    /// 保留这段代码而不是删除 <see cref="Publish"/>：上游在同一提交里只删了脚本与调用方，
+    /// 显式保留 <see cref="Publish"/>，是否移除属于发布流程负责人的决定。
+    /// </para>
+    /// <para>
+    /// 仓库里现存的 <c>packaging/nsis/SteamPP_setup.nsi</c> <b>不能</b>替代它：那份脚本从不
+    /// <c>!include payload.nsh</c>（本方法生成的 <c>InstallPayload</c> / <c>UninstallPayload</c> 宏会被整份忽略）、
+    /// 要求 <c>/DPUBLISH_DIR</c>（缺失时 <c>!error</c>）与 <c>/DOUTFILE</c>（而非本方法传的 <c>/DOUTPUT</c>），
+    /// 也不认 <c>/DAPP_ARCH</c>。改指向它只会把死引用换成必然失败的调用。
+    /// </para>
+    /// </summary>
+    static string ResolveAotInstallerScript(string root)
+    {
+        var script = Path.Combine(root, AotInstallerScript);
+        if (!File.Exists(script))
+            throw new FileNotFoundException(
+                $"缺少 Native AOT 安装包脚本 {script}。" +
+                $"该脚本与它唯一的调用方 Commands/INativeAotPublishCommand.cs 已在提交 786442b（统一 JIT 和 Native AOT 发布与安装流程）中删除，" +
+                $"当前安装包由 Helpers/NsisInstaller.cs 生成，且 NativeAotPublisher.Publish 目前没有调用方。" +
+                $"若要恢复 EXE 安装包，请先从 git 历史取回该脚本并重新接线 Publish。",
+                script);
+        return script;
     }
 
     static void BuildMsix(string work, string output, string rid, AppPublishFileInfo[] files, string? publisher)
