@@ -18,7 +18,14 @@ namespace BD.WTTS.UnitTest;
 /// 避免 async 状态机、<c>await</c> 机制等编译器插入的调用干扰比对。
 /// </para>
 /// <para>
+/// 基线按编译配置各录一份：Debug 下 <c>ConfigureCommands</c> 会多注册 <c>#if DEBUG</c> 的 debug 命令、
+/// <c>RunUIApplication</c> 会先设置调试控制台标题，<c>GlobalExceptionHandler</c> 在 Release 下改为附加控制台，
+/// 所以同一份序列在两种配置下本来就不同。这里用 <c>#if DEBUG</c> 选基线，两种配置都逐字比对，
+/// 不存在"只在 Debug 下有效"的断言。
+/// </para>
+/// <para>
 /// 设置环境变量 <c>QUAL30_DUMP=1</c> 时把当前实际序列写到测试输出目录的 <c>qual30-*.txt</c>。
+/// 有意改动注册结果或启动顺序时，必须在 Debug 与 Release 下各跑一次 dump 并分别更新两份基线。
 /// </para>
 /// </summary>
 [NonParallelizable]
@@ -159,6 +166,7 @@ public sealed class QUAL30StartupOrderSnapshotTest
         throw new FileNotFoundException($"从测试输出目录向上找不到 {string.Join('/', relativePath)}。");
     }
 
+#if DEBUG
     const string ExpectedStartAsync =
 """
 BD.WTTS.ThreadPoolHelper.ConfigureMinThreads
@@ -243,7 +251,96 @@ NLog.LogManager.Shutdown
 .UtilsImpl.OnExit
 BD.WTTS.Services.IAppUpdateService.OverwriteUpgrade
 """;
+#else
+    const string ExpectedStartAsync =
+"""
+BD.WTTS.ThreadPoolHelper.ConfigureMinThreads
+BD.WTTS.DesktopBridgeHelper.Init
+System.Runtime.DesktopBridge.get_IsRunningAsUwp
+System.Runtime.DesktopBridge.get_IsRunningAsUwp
+BD.WTTS.Client.Resources.Strings.get_Error_IncompatibleOS
+BD.WTTS.Client.Resources.Strings.get_Error
+MS.Win32.MessageBox.Show
+BD.WTTS.Client.Resources.Strings.get_Error
+BD.WTTS.Client.Resources.Strings.get_Error_BaseDir_StartsWith_Temp
+BD.WTTS.Client.Resources.Strings.get_Error
+MS.Win32.MessageBox.Show
+BD.WTTS.Client.Resources.Strings.get_Error
+BD.WTTS.GlobalDllImportResolver.RegisterJitResolver
+System.Runtime.Serialization.Formatters.MemoryPackFormatters.set_OnRegister
+MemoryPack.MemoryPackFormatterProvider.Register
+System.Runtime.Serialization.Formatters.MemoryPackFormatters.set_OnRegister
+BD.WTTS.Startup.InitNJsonSerializer
+BD.WTTS.WindowsRuntimeFileSystem.InitFileSystem
+BD.WTTS.WindowsFileSystem.InitFileSystem
+MS.Win32.MessageBox.Show
+System.IOPath.get_AppDataDirectory
+BD.Common.Repositories.Abstractions.Repository.set_DataBaseDirectory
+BD.WTTS.Services.IPCSubProcessFileSystem.InitLog
+BD.WTTS.IApplication.set_LogDirPath
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+Avalonia.Threading.Dispatcher.get_UIThread
+Avalonia.Threading.DispatcherUnhandledExceptionEventArgs.get_Exception
+Avalonia.Threading.DispatcherUnhandledExceptionEventArgs.get_Exception
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+Avalonia.Threading.DispatcherUnhandledExceptionEventArgs.set_Handled
+Avalonia.Threading.DispatcherUnhandledExceptionEventHandler..ctor
+Avalonia.Threading.Dispatcher.add_UnhandledException
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+PInvoke.Kernel32.AttachConsole
+PInvoke.Kernel32.AllocConsole
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CommandLineTools
+BD.WTTS.Startup.ConfigureCommands
+BD.WTTS.Plugins.Abstractions.IPlugin.OnExit
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+System.Ioc.DisposeAsync
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+NLog.LogManager.Shutdown
+.UtilsImpl.get_Instance
+.UtilsImpl.OnExit
+BD.WTTS.Services.IAppUpdateService.OverwriteUpgrade
+""";
+#endif
 
+#if DEBUG
     const string ExpectedRunUIApplication =
 """
 BD.WTTS.Services.Implementation.WindowsPlatformServiceImpl.get_IsPrivilegedProcess
@@ -295,7 +392,63 @@ MS.Win32.MessageBox.Show
 BD.WTTS.Startup.LoadLogicApplication
 BD.WTTS.Startup.StartUIApplication
 """;
+#else
+    const string ExpectedRunUIApplication =
+"""
+BD.WTTS.Settings.Abstractions.ISettings.DirectoryExists
+BD.WTTS.Settings.Abstractions.ISettings<GeneralSettings_>.Load
+BD.WTTS.Settings.GeneralSettings_.get_ShowStartupDiagnostics
+PInvoke.Kernel32.AttachConsole
+PInvoke.Kernel32.AllocConsole
+BD.WTTS.Settings.Abstractions.ISettings<UISettings_>.Load
+BD.WTTS.Settings.UISettings_.get_Language
+BD.WTTS.Services.ResourceService.InitializeLanguage
+BD.WTTS.Settings.GeneralSettings_.get_DisablePlugins
+BD.WTTS.Plugins.PluginsCore.InitPlugins
+BD.WTTS.Plugins.PluginResult<IPlugin>.get_IsDisable
+BD.WTTS.Plugins.PluginResult<IPlugin>.get_Data
+System.EnumerableExtensions.Any_Nullable
+BD.WTTS.Plugins.Abstractions.IPlugin.get_Id
+BD.WTTS.Plugins.Abstractions.IPlugin.get_Id
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+BD.WTTS.Plugins.PluginResult<IPlugin>.get_Data
+BD.WTTS.Plugins.PluginResult<IPlugin>.get_IsDisable
+BD.WTTS.Startup.InitSingleInstancePipeline
+System.ObjectExtensions.ThrowIsNull
+BD.WTTS.Startup.OnMessageReceived
+BD.WTTS.Settings.GeneralSettings_.get_WebProxyMode
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeHost
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModePort
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeHost
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModePort
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeBypassOnLocal
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeAddress
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeAddress
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeBypassOnLocal
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeCredentialUserName
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeCredentialUserName
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeCredentialPassword
+BD.WTTS.Settings.GeneralSettings_.get_CustomWebProxyModeCredentialDomain
+BD.WTTS.Settings.Abstractions.ISettings<SteamSettings_>.Load
+BD.WTTS.Plugins.Abstractions.IPlugin.get_AppDataDirectory
+BD.WTTS.Settings.Abstractions.ISettings.DirectoryExists
+BD.WTTS.Plugins.Abstractions.IPlugin.GetConfiguration
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+PInvoke.Kernel32.AttachConsole
+PInvoke.Kernel32.AllocConsole
+BD.WTTS.Startup.LoadLogicApplication
+BD.WTTS.Startup.StartUIApplication
+""";
+#endif
 
+#if DEBUG
     const string ExpectedConfigureCommands =
 """
 BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdTestArgs
@@ -394,6 +547,100 @@ BD.WTTS.Startup.RunUIApplication
 BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
 BD.WTTS.Plugins.Abstractions.IPlugin.RunSubProcessMainAsync
 """;
+#else
+    const string ExpectedConfigureCommands =
+"""
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdDisableGpu
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdNativeOpenGl
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdLocalServer
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSteamRun
+BD.WTTS.IApplication.set_EnableDevtools
+BD.WTTS.IApplication.set_DisableGPU
+BD.WTTS.IApplication.set_UseWgl
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSilent
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSteamRun
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSteamAccount
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSteam
+BD.WTTS.Services.Implementation.WindowsPlatformServiceImpl.get_IsPrivilegedProcess
+BD.WTTS.Startup.RunSelfAsAdministrator
+BD.WTTS.Startup.RunUIApplication
+BD.SteamClient.Services.ISteamService.get_Instance
+BD.SteamClient.Services.ISteamService.GetRememberUserList
+BD.SteamClient.Models.SteamUser.get_AccountName
+BD.SteamClient.Services.ISteamService.TryKillSteamProcess
+BD.SteamClient.Models.SteamUser.set_MostRecent
+BD.SteamClient.Models.SteamUser.set_AutoLogin
+BD.SteamClient.Services.ISteamService.UpdateLocalUserData
+BD.SteamClient.Services.ISteamService.SetSteamCurrentUserAsync
+BD.SteamClient.Services.ISteamService.StartSteamWithParameter
+BD.WTTS.Startup.RunUIApplication
+System.EnumerableExtensions.Any_Nullable
+BD.WTTS.Plugins.Abstractions.IPlugin.OnCommandRun
+BD.WTTS.Startup.StartUIApplication
+BD.WTTS.Services.INotificationService.get_Instance
+BD.WTTS.Client.Resources.Strings.get_GameList
+BD.WTTS.Services.INotificationService.Notify
+BD.WTTS.HeadlessSteamIdleWorker.Run
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdGameId
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdAchievements
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdCloudManager
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdIdle
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdRunGame
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdCertificateInfo
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdShowInfo
+PInvoke.Kernel32.AttachConsole
+PInvoke.Kernel32.AllocConsole
+BD.WTTS.CertificateConstants.get_DefaultPfxFilePath
+System.X509CertificateExtensions.GetCertHashStringCompat
+System.X509CertificateExtensions.GetCertHashStringCompat
+PInvoke.Kernel32.FreeConsole
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdProxyOn
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdProxyOff
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdProxySilent
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdShutdown
+BD.WTTS.Startup.InitSingleInstancePipeline
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdPipeName
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdProcessId
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdSudo
+BD.WTTS.Services.Implementation.WindowsPlatformServiceImpl.get_IsPrivilegedProcess
+BD.WTTS.Services.Implementation.IPCSubProcessServiceImpl.CheckBePid
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Plugins.Abstractions.IPlugin.ConfigureDemandServices
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+BD.WTTS.Plugins.Abstractions.IPlugin.ConfigureRequiredServices
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+NLog.Logger.Error
+.UtilsImpl.get_Instance
+.UtilsImpl.get_InvokeUnhandledExceptionOccurred
+BD.WTTS.Plugins.Abstractions.IPlugin.OnUnhandledException
+NLog.Logger.Error
+MS.Win32.MessageBox.Show
+BD.WTTS.Services.IPlatformService.get_Instance
+BD.WTTS.Services.Constants.get_Instance
+dotnetCampus.Ipc.CompilerServices.GeneratedProxies.GeneratedIpcFactory.CreateIpcJoint
+dotnetCampus.Ipc.CompilerServices.GeneratedProxies.GeneratedIpcFactory.CreateIpcJoint
+BD.WTTS.Plugins.Abstractions.IPlugin.ConfigureServices
+BD.WTTS.Services.IPCSubProcessService.MainAsync
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdModuleName
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdModuleArgs
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdPipeName
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdProcessId
+BD.WTTS.Client.Resources.Strings.get_L10nCore_CmdPluginIpc
+BD.WTTS.Startup.RunUIApplication
+BD.WTTS.Plugins.Abstractions.IPlugin.get_UniqueEnglishName
+BD.WTTS.Plugins.Abstractions.IPlugin.RunSubProcessMainAsync
+""";
+#endif
 
     /// <summary>
     /// 按 IL 指令顺序展开一个方法实际会发生的调用，产出与"抽取私有方法"无关的稳定序列。

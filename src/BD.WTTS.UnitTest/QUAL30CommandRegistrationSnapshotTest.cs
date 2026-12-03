@@ -16,8 +16,15 @@ namespace BD.WTTS.UnitTest;
 /// 一旦有人在拆分时调整了注册顺序、漏掉一个选项或漏绑动作，这里立刻失败。
 /// </para>
 /// <para>
+/// 基线按编译配置各录一份：<c>debug</c> 命令来自 <c>#if DEBUG</c>，只在 Debug 下注册，
+/// 因此 Release 的命令树少一个子命令。这里用 <c>#if DEBUG</c> 选基线，两种配置都逐字比对；
+/// <see cref="DebugOnlyCommandPresenceMatchesTheBuildConfiguration"/> 另外守住
+/// "测试程序集与被测程序集的编译配置一致"，避免拿错基线时静默通过。
+/// </para>
+/// <para>
 /// 设置环境变量 <c>QUAL30_DUMP=1</c> 时把当前实际结果写到测试输出目录的
-/// <c>qual30-command-tree.txt</c>，用于在有意改动注册结果时重新生成基线。
+/// <c>qual30-command-tree.txt</c>。有意改动注册结果时，必须在 Debug 与 Release 下各跑一次 dump
+/// 并分别更新两份基线。
 /// </para>
 /// </summary>
 [NonParallelizable]
@@ -95,6 +102,27 @@ public sealed class QUAL30CommandRegistrationSnapshotTest
         Assert.That(names, Is.EqualTo(ExpectedSubcommandOrder));
     }
 
+    /// <summary>
+    /// 基线用 <c>#if DEBUG</c> 选择，必须保证被测程序集与测试程序集是同一个配置编译出来的，
+    /// 否则会拿错基线；<c>debug</c> 命令是否存在就是最直接的探针。
+    /// </summary>
+    [Test]
+    public void DebugOnlyCommandPresenceMatchesTheBuildConfiguration()
+    {
+        var names = GetEnumerable(BuildRootCommand(), "Subcommands")
+            .Select(static x => (string?)Get(x, "Name"))
+            .ToArray();
+
+#if DEBUG
+        Assert.That(names, Does.Contain("debug"),
+            "Debug 配置下必须注册 #if DEBUG 的 debug 命令；被测程序集可能不是 Debug 编译的。");
+#else
+        Assert.That(names, Does.Not.Contain("debug"),
+            "Release 配置下不得出现 #if DEBUG 的 debug 命令；被测程序集可能不是 Release 编译的。");
+#endif
+    }
+
+#if DEBUG
     const string ExpectedCommandTree =
 """
 subcommands=11
@@ -132,11 +160,49 @@ command plugins | description=插件使用的 IPC 服务进程 | aliases= | acti
   option -n | description=IPC 管道名 | aliases= | required=False | value=String | default=none
   option -p | description=主进程 Id | aliases= | required=False | value=String | default=none
 """;
+#else
+    const string ExpectedCommandTree =
+"""
+subcommands=10
+command main | description= | aliases= | action=set
+command devtools | description= | aliases= | action=set
+  option -disable_gpu | description=禁用 GPU 硬件加速 | aliases= | required=False | value=Boolean | default=factory
+  option -use_wgl | description=使用 Native OpenGL（仅 Windows） | aliases= | required=False | value=Boolean | default=factory
+  option -use_localhost | description=使用本机服务端 | aliases= | required=False | value=Boolean | default=factory
+  option -steamrun | description=Steam 内启动 | aliases= | required=False | value=Boolean | default=factory
+command c | description=common | aliases= | action=set
+  option -silence | description=静默启动（不弹窗口） | aliases= | required=False | value=Boolean | default=factory
+  option -steamrun | description=Steam 内启动 | aliases= | required=False | value=Boolean | default=factory
+command steam | description=Steam 相关操作 | aliases= | action=set
+  option -account | description=指定对应 Steam 用户名 | aliases= | required=False | value=String | default=none
+command app | description=运行 Steam 应用 | aliases= | action=set
+  option -id | description=指定一个 Steam 游戏 Id | aliases= | required=True | value=Int32 | default=none
+  option -achievement | description=打开成就解锁窗口 | aliases= | required=False | value=Boolean | default=factory
+  option -cloudmanager | description=打开云存档管理窗口 | aliases= | required=False | value=Boolean | default=factory
+  option -silence | description=挂运行服务，不加载窗口，内存占用更小 | aliases= | required=False | value=Boolean | default=factory
+command show | description=显示信息 | aliases= | action=set
+  option -cert | description=显示当前根证书信息 | aliases= | required=False | value=Boolean | default=factory
+command proxy | description=启用代理服务，静默启动（不弹窗口） | aliases= | action=set
+  option -on | description=开启代理服务 | aliases= | required=False | value=Boolean | default=factory
+  option -off | description=关闭代理服务 | aliases= | required=False | value=Boolean | default=factory
+command shutdown | description=安全结束正在运行的程序 | aliases= | action=set
+command sudo | description=使用管理员权限启动 IPC 服务进程 | aliases= | action=set
+  option -n | description=IPC 管道名 | aliases= | required=False | value=String | default=none
+  option -p | description=主进程 Id | aliases= | required=False | value=String | default=none
+command plugins | description=插件使用的 IPC 服务进程 | aliases= | action=set
+  option -l | description=AppServicesLevel | aliases= | required=False | value=UInt32 | default=none
+  option -m | description=需要加载的模块名称 | aliases= | required=False | value=String | default=none
+  option -a | description=需要解析的参数，使用 HttpUtility.UrlDecode 解码 | aliases= | required=False | value=String | default=none
+  option -n | description=IPC 管道名 | aliases= | required=False | value=String | default=none
+  option -p | description=主进程 Id | aliases= | required=False | value=String | default=none
+""";
+#endif
 
     /// <summary>
-    /// 子命令注册顺序（Windows 下的 Debug 配置：<c>debug</c> 来自 <c>#if DEBUG</c>，
-    /// <c>sudo</c> 来自 <c>#if WINDOWS</c>，<c>linux</c> 来自 <c>#if LINUX</c> 因此不在其中）。
+    /// 子命令注册顺序（Windows：<c>sudo</c> 来自 <c>#if WINDOWS</c>，<c>linux</c> 来自 <c>#if LINUX</c>
+    /// 因此都不受配置影响；<c>debug</c> 只在 Debug 下注册，所以顺序按配置各录一份）。
     /// </summary>
+#if DEBUG
     static readonly string[] ExpectedSubcommandOrder =
     [
         "debug",
@@ -151,6 +217,21 @@ command plugins | description=插件使用的 IPC 服务进程 | aliases= | acti
         "sudo",
         "plugins",
     ];
+#else
+    static readonly string[] ExpectedSubcommandOrder =
+    [
+        "main",
+        "devtools",
+        "c",
+        "steam",
+        "app",
+        "show",
+        "proxy",
+        "shutdown",
+        "sudo",
+        "plugins",
+    ];
+#endif
 
     /// <summary>
     /// 基线写在源码的原始字符串字面量里，行尾取决于文件本身的换行符；统一成 \n 再比对。
