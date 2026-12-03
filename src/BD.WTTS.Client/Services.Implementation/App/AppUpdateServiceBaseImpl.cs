@@ -375,187 +375,10 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
             var downloadToken = cts.Token;
 
             var newVersionInfo = NewVersionInfo;
-
-        if (newVersionInfo.HasValue())
-        {
-            if (newVersionInfo!.DisableAutomateUpdate)
+            if (newVersionInfo.HasValue())
             {
-                OpenInAppStore();
-                goto end;
+                isCallOverwriteUpgrade = await DownloadUpdateCoreAsync(newVersionInfo!, downloadToken);
             }
-
-            var isAndroid = OperatingSystem.IsAndroid();
-            var isDesktop = IApplication.IsDesktop();
-            if (!isAndroid && !isDesktop)
-            {
-                OpenInAppStore();
-                goto end;
-            }
-
-            AppVersionDTODownload? download = null;
-            if (newVersionInfo.Downloads != null)
-            {
-                if (isAndroid)
-                {
-                    CloudFileType apk = (CloudFileType)265;
-                    download = GetByDownloadChannelSettings(
-                        newVersionInfo.Downloads.Where(x => x.DownloadType == apk));
-                }
-                else if (isDesktop)
-                {
-                    download = GetByDownloadChannelSettings(
-                        newVersionInfo.Downloads.Where(x => x.DownloadType == CloudFileType.SevenZip));
-                    download ??= GetByDownloadChannelSettings(
-                        newVersionInfo.Downloads.Where(x => x.DownloadType == CloudFileType.TarGzip));
-                }
-                else
-                {
-                    throw new PlatformNotSupportedException();
-                }
-            }
-            if (download.HasValue()) // 压缩包格式是否正确
-            {
-                OnReport();
-
-                var packFileName = GetPackName(newVersionInfo, isDirOrFile: true);
-                var packFilePath = Path.Combine(GetPackCacheDirPath(!isSupportedResume), packFileName);
-                if (File.Exists(packFilePath)) // 存在压缩包文件
-                {
-                    if (string.IsNullOrWhiteSpace(download.SHA256) || UpdatePackVerification(packFilePath, download.SHA256)) // (已有文件)哈希验证成功，进行覆盖安装
-                    {
-                        isCallOverwriteUpgrade = true;
-                        OverwriteUpgrade(packFilePath, isIncrement: false, downloadType: download.DownloadType);
-                        goto end;
-                    }
-                    else // 验证文件失败，删除源文件，将会重新下载
-                    {
-                        try
-                        {
-                            File.Delete(packFilePath);
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error(TAG, ex, "全量更新已有缓存文件验证失败，删除源文件时错误");
-                            Fail(FailCode.UpdatePackCacheHashInvalidDeleteFileFail_, packFilePath);
-                            goto end;
-                        }
-                        toast.Show(ToastIcon.Error, AppResources.UpdatePackCacheHashInvalidDeleteFileTrue);
-                    }
-                }
-
-                string filePlatform;
-                string fileArch;
-                var fileEx = newVersionInfo.Platform switch
-                {
-                    Platform.Android => FileEx.APK,
-                    Platform.Windows or Platform.Linux or Platform.Apple => download!.DownloadType switch
-                    {
-                        CloudFileType.TarGzip => FileEx.TAR_GZ,
-                        CloudFileType.SevenZip => FileEx._7Z,
-                        _ => string.Empty,
-                    },
-                    _ => string.Empty,
-                };
-                if (fileEx == string.Empty)
-                {
-                    Fail(FailCode.UpdateEnumOutOfRange);
-                    goto end;
-                }
-                switch (newVersionInfo.Platform)
-                {
-                    case Platform.Windows:
-                        filePlatform = "win";
-                        break;
-                    case Platform.Linux:
-                        filePlatform = "linux";
-                        break;
-                    case Platform.Android:
-                        filePlatform = "android";
-                        break;
-                    default:
-                        Fail(FailCode.UpdateEnumOutOfRange);
-                        goto end;
-                }
-                switch (newVersionInfo.SupportedAbis)
-                {
-                    case ArchitectureFlags.X86:
-                        fileArch = "x86";
-                        break;
-                    case ArchitectureFlags.X64:
-                        fileArch = "x64";
-                        break;
-                    case ArchitectureFlags.Arm64:
-                        fileArch = "arm64";
-                        break;
-                    case ArchitectureFlags.Arm:
-                        fileArch = "arm";
-                        break;
-                    default:
-                        fileArch = ((int)newVersionInfo.SupportedAbis).ToString();
-                        break;
-                    case 0:
-                        Fail(FailCode.UpdateEnumOutOfRange);
-                        goto end;
-                }
-
-                string requestUri;
-                if (string.IsNullOrWhiteSpace(download!.DownloadUrl))
-                {
-                    var downloadFileName = $"{filePlatform}-{fileArch}_{newVersionInfo.Version}{fileEx}";
-                    requestUri = GetPackFileUrl(downloadFileName);
-                }
-                else if (String2.IsHttpUrl(download.DownloadUrl))
-                {
-                    requestUri = download.DownloadUrl;
-                }
-                else
-                {
-                    requestUri = GetSingleFileUrl(download.DownloadUrl!);
-                }
-
-                var cacheFilePath = packFilePath + FileEx.DownloadCache;
-                OnReportDownloading(0f);
-                var rsp = await client.Download(
-                    isAnonymous: true,
-                    requestUri: requestUri,
-                    cacheFilePath,
-                    new Progress<float>(OnReportDownloading),
-                    downloadToken);
-                OnReportDownloading(100f);
-
-                if (downloadToken.IsCancellationRequested)
-                {
-                    // 用户取消：清理未完成的缓存文件，不提示失败
-                    IOPath.FileTryDelete(cacheFilePath);
-                    goto end;
-                }
-
-                if (rsp.IsSuccess)
-                {
-                    File.Move(cacheFilePath, packFilePath);
-
-                    if (string.IsNullOrWhiteSpace(download.SHA256) || UpdatePackVerification(packFilePath, download.SHA256)) // (下载文件)哈希验证成功，进行覆盖安装
-                    {
-                        isCallOverwriteUpgrade = true;
-                        OverwriteUpgrade(packFilePath, isIncrement: false, downloadType: download.DownloadType);
-                    }
-                    else
-                    {
-                        Fail(FailCode.UpdatePackVerificationFail);
-                    }
-                }
-                else // 下载失败，可能服务器崩了
-                {
-                    Fail(FailCode.DownloadUpdateFail);
-                }
-            }
-            else
-            {
-                OpenInAppStore();
-            }
-        }
-
-    end:;
         }
         catch (OperationCanceledException) when (cts is { IsCancellationRequested: true })
         {
@@ -580,13 +403,247 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
                 IsNotStartUpdateing = true;
             }
         }
-        void Fail(FailCode failCode, params string[] args)
+    }
+
+    /// <summary>
+    /// 提示更新失败
+    /// </summary>
+    /// <remarks>
+    /// 失败时不再自动打开浏览器：每次失败都弹浏览器会打断用户正在做的事，
+    /// 失败码已经通过 Toast 给出，需要排查时由用户自行访问官网。
+    /// </remarks>
+    void Fail(FailCode failCode, params string[] args)
+    {
+        var error = failCode.ToString2(args);
+        toast.Show(ToastIcon.Error, error);
+        OnReport(100f);
+    }
+
+    /// <summary>
+    /// 下载并校验更新包，校验通过时开始覆盖安装
+    /// </summary>
+    /// <param name="newVersionInfo">新版本信息</param>
+    /// <param name="downloadToken">贯穿下载的取消令牌</param>
+    /// <returns>是否已经开始覆盖安装</returns>
+    async Task<bool> DownloadUpdateCoreAsync(AppVersionDTO newVersionInfo, CancellationToken downloadToken)
+    {
+        if (newVersionInfo.DisableAutomateUpdate)
         {
-            var error = failCode.ToString2(args);
-            toast.Show(ToastIcon.Error, error);
-            // 失败时不再自动打开浏览器：每次失败都弹浏览器会打断用户正在做的事，
-            // 失败码已经通过 Toast 给出，需要排查时由用户自行访问官网。
-            OnReport(100f);
+            OpenInAppStore();
+            return false;
+        }
+
+        var isAndroid = OperatingSystem.IsAndroid();
+        var isDesktop = IApplication.IsDesktop();
+        if (!isAndroid && !isDesktop)
+        {
+            OpenInAppStore();
+            return false;
+        }
+
+        var download = GetDownloadByPlatform(newVersionInfo, isAndroid, isDesktop);
+        if (!download.HasValue()) // 压缩包格式是否正确
+        {
+            OpenInAppStore();
+            return false;
+        }
+
+        OnReport();
+
+        var packFileName = GetPackName(newVersionInfo, isDirOrFile: true);
+        var packFilePath = Path.Combine(GetPackCacheDirPath(!isSupportedResume), packFileName);
+        if (File.Exists(packFilePath)) // 存在压缩包文件
+        {
+            if (string.IsNullOrWhiteSpace(download!.SHA256) || UpdatePackVerification(packFilePath, download.SHA256)) // (已有文件)哈希验证成功，进行覆盖安装
+            {
+                OverwriteUpgrade(packFilePath, isIncrement: false, downloadType: download.DownloadType);
+                return true;
+            }
+
+            // 验证文件失败，删除源文件，将会重新下载
+            try
+            {
+                File.Delete(packFilePath);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(TAG, ex, "全量更新已有缓存文件验证失败，删除源文件时错误");
+                Fail(FailCode.UpdatePackCacheHashInvalidDeleteFileFail_, packFilePath);
+                return false;
+            }
+            toast.Show(ToastIcon.Error, AppResources.UpdatePackCacheHashInvalidDeleteFileTrue);
+        }
+
+        if (!TryGetRequestUri(newVersionInfo, download!, out var requestUri))
+            return false;
+
+        var cacheFilePath = packFilePath + FileEx.DownloadCache;
+        OnReportDownloading(0f);
+        var rsp = await client.Download(
+            isAnonymous: true,
+            requestUri: requestUri,
+            cacheFilePath,
+            new Progress<float>(OnReportDownloading),
+            downloadToken);
+        OnReportDownloading(100f);
+
+        if (downloadToken.IsCancellationRequested)
+        {
+            // 用户取消：清理未完成的缓存文件，不提示失败
+            IOPath.FileTryDelete(cacheFilePath);
+            return false;
+        }
+
+        if (!rsp.IsSuccess) // 下载失败，可能服务器崩了
+        {
+            Fail(FailCode.DownloadUpdateFail);
+            return false;
+        }
+
+        File.Move(cacheFilePath, packFilePath);
+
+        if (string.IsNullOrWhiteSpace(download!.SHA256) || UpdatePackVerification(packFilePath, download.SHA256)) // (下载文件)哈希验证成功，进行覆盖安装
+        {
+            OverwriteUpgrade(packFilePath, isIncrement: false, downloadType: download.DownloadType);
+            return true;
+        }
+
+        Fail(FailCode.UpdatePackVerificationFail);
+        return false;
+    }
+
+    /// <summary>
+    /// 按平台选取更新包下载项
+    /// </summary>
+    AppVersionDTODownload? GetDownloadByPlatform(AppVersionDTO newVersionInfo, bool isAndroid, bool isDesktop)
+    {
+        if (newVersionInfo.Downloads == null)
+            return null;
+
+        if (isAndroid)
+        {
+            CloudFileType apk = (CloudFileType)265;
+            return GetByDownloadChannelSettings(
+                newVersionInfo.Downloads.Where(x => x.DownloadType == apk));
+        }
+        else if (isDesktop)
+        {
+            var download = GetByDownloadChannelSettings(
+                newVersionInfo.Downloads.Where(x => x.DownloadType == CloudFileType.SevenZip));
+            download ??= GetByDownloadChannelSettings(
+                newVersionInfo.Downloads.Where(x => x.DownloadType == CloudFileType.TarGzip));
+            return download;
+        }
+        else
+        {
+            throw new PlatformNotSupportedException();
+        }
+    }
+
+    /// <summary>
+    /// 计算更新包下载地址；平台或 CPU 架构枚举超出范围时提示失败并返回 <see langword="false"/>
+    /// </summary>
+    bool TryGetRequestUri(AppVersionDTO newVersionInfo, AppVersionDTODownload download, [NotNullWhen(true)] out string? requestUri)
+    {
+        requestUri = null;
+
+        var fileEx = GetPackFileEx(newVersionInfo, download);
+        if (fileEx == string.Empty)
+        {
+            Fail(FailCode.UpdateEnumOutOfRange);
+            return false;
+        }
+
+        if (!TryGetFilePlatform(newVersionInfo, out var filePlatform))
+        {
+            Fail(FailCode.UpdateEnumOutOfRange);
+            return false;
+        }
+
+        if (!TryGetFileArch(newVersionInfo, out var fileArch))
+        {
+            Fail(FailCode.UpdateEnumOutOfRange);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(download.DownloadUrl))
+        {
+            var downloadFileName = $"{filePlatform}-{fileArch}_{newVersionInfo.Version}{fileEx}";
+            requestUri = GetPackFileUrl(downloadFileName);
+        }
+        else if (String2.IsHttpUrl(download.DownloadUrl))
+        {
+            requestUri = download.DownloadUrl;
+        }
+        else
+        {
+            requestUri = GetSingleFileUrl(download.DownloadUrl!);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 更新包文件扩展名，无法确定时返回空字符串
+    /// </summary>
+    static string GetPackFileEx(AppVersionDTO newVersionInfo, AppVersionDTODownload download) => newVersionInfo.Platform switch
+    {
+        Platform.Android => FileEx.APK,
+        Platform.Windows or Platform.Linux or Platform.Apple => download.DownloadType switch
+        {
+            CloudFileType.TarGzip => FileEx.TAR_GZ,
+            CloudFileType.SevenZip => FileEx._7Z,
+            _ => string.Empty,
+        },
+        _ => string.Empty,
+    };
+
+    /// <summary>
+    /// 更新包文件名中的平台部分
+    /// </summary>
+    static bool TryGetFilePlatform(AppVersionDTO newVersionInfo, [NotNullWhen(true)] out string? filePlatform)
+    {
+        switch (newVersionInfo.Platform)
+        {
+            case Platform.Windows:
+                filePlatform = "win";
+                return true;
+            case Platform.Linux:
+                filePlatform = "linux";
+                return true;
+            case Platform.Android:
+                filePlatform = "android";
+                return true;
+            default:
+                filePlatform = null;
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// 更新包文件名中的 CPU 架构部分
+    /// </summary>
+    static bool TryGetFileArch(AppVersionDTO newVersionInfo, [NotNullWhen(true)] out string? fileArch)
+    {
+        switch (newVersionInfo.SupportedAbis)
+        {
+            case ArchitectureFlags.X86:
+                fileArch = "x86";
+                return true;
+            case ArchitectureFlags.X64:
+                fileArch = "x64";
+                return true;
+            case ArchitectureFlags.Arm64:
+                fileArch = "arm64";
+                return true;
+            case ArchitectureFlags.Arm:
+                fileArch = "arm";
+                return true;
+            case 0:
+                fileArch = null;
+                return false;
+            default:
+                fileArch = ((int)newVersionInfo.SupportedAbis).ToString();
+                return true;
         }
     }
 

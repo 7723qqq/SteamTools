@@ -499,7 +499,34 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
             return false;
         }
 
-        var uniqueId = GetUniqueId(platform);
+        if (!TryGetUniqueId(platform, out var uniqueId))
+            return false;
+
+        // Handle special args in username
+        //var hadSpecialProperties = ProcessSpecialAccName(specialString, accName, uniqueId);
+
+        var regJson = platform.UniqueIdPath.StartsWith("REG:") ? JTokenHelper.ReadDict(platform.RegJsonPath(name)) : new Dictionary<string, string>();
+
+        foreach (var (accFile, savedFile) in platform.LoginFiles)
+        {
+            if (!TryHandleLoginFile(accFile, savedFile, platform, localCachePath, regJson))
+                return false;
+        }
+
+        JTokenHelper.SaveRegJson(regJson, platform.RegJsonPath(name));
+
+        var allIds = JTokenHelper.ReadDict(platform.IdsJsonPath);
+        allIds[uniqueId] = name;
+        File.WriteAllText(platform.IdsJsonPath, SJsonSerializer.Serialize(allIds, GameAccountJsonContext.Default.AccountDictionary));
+        return true;
+    }
+
+    /// <summary>
+    /// 读取平台唯一 Id；唯一 Id 文件不存在时按平台配置创建，读取不到时提示并返回 <see langword="false"/>
+    /// </summary>
+    bool TryGetUniqueId(PlatformAccount platform, [NotNullWhen(true)] out string? uniqueId)
+    {
+        uniqueId = GetUniqueId(platform);
 
         if (uniqueId == "" && platform.UniqueIdType is UniqueIdType.CREATE_ID_FILE)
         {
@@ -516,133 +543,138 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
             return false;
         }
 
-        // Handle special args in username
-        //var hadSpecialProperties = ProcessSpecialAccName(specialString, accName, uniqueId);
+        return true;
+    }
 
-        var regJson = platform.UniqueIdPath.StartsWith("REG:") ? JTokenHelper.ReadDict(platform.RegJsonPath(name)) : new Dictionary<string, string>();
-
-        foreach (var (accFile, savedFile) in platform.LoginFiles)
-        {
+    /// <summary>
+    /// 保存单个登录文件（注册表项 / JSON 值 / 文件或文件夹）
+    /// </summary>
+    /// <returns>是否继续处理其余登录文件</returns>
+    static bool TryHandleLoginFile(string accFile, string savedFile, PlatformAccount platform, string localCachePath, Dictionary<string, string> regJson)
+    {
 #if WINDOWS
-            if (accFile.StartsWith("REG:"))
+        if (accFile.StartsWith("REG:"))
+        {
+            // Remove "REG:    " and read data
+            if (Registry2.TryReadRegistryKey(accFile[4..], out var response))
             {
-                // Remove "REG:    " and read data
-                if (Registry2.TryReadRegistryKey(accFile[4..], out var response))
-                {
-                    // Write registry value to provided file
-                    if (response is string s) regJson[accFile] = s;
-                    else if (response is byte[] ba) regJson[accFile] = $"(hex) {ba.ToHexString()}";
-                    else Log.Error(nameof(BasicPlatformSwitcher), $"Unexpected registry type encountered (2)! {response?.GetType()}");
-                }
-                continue;
+                // Write registry value to provided file
+                if (response is string s) regJson[accFile] = s;
+                else if (response is byte[] ba) regJson[accFile] = $"(hex) {ba.ToHexString()}";
+                else Log.Error(nameof(BasicPlatformSwitcher), $"Unexpected registry type encountered (2)! {response?.GetType()}");
             }
+            return true;
+        }
 #endif
 
-            if (accFile.StartsWith("JSON"))
+        if (accFile.StartsWith("JSON"))
+            return TryHandleJsonLoginFile(accFile, savedFile, platform, localCachePath);
+
+        // FILE OR FOLDER
+        if (PathHelper.HandleFileOrFolder(accFile, savedFile, localCachePath, false, platform.FolderPath)) return true;
+
+        if (platform.AllFilesRequired)
+        {
+            // Could not find file/folder
+            Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(accFile));
+            return false;
+        }
+
+        Log.Warn(nameof(CurrnetUserAdd), $"{accFile} Could not find file/folder");
+        return true;
+    }
+
+    /// <summary>
+    /// 保存 JSON 类型的登录文件
+    /// </summary>
+    /// <remarks>
+    /// 非 <c>JSON_SELECT_</c> 分支不会创建账号缓存目录，目录不存在时保存会抛
+    /// <see cref="DirectoryNotFoundException"/>；这是拆分前就有的行为。
+    /// </remarks>
+    static bool TryHandleJsonLoginFile(string accFile, string savedFile, PlatformAccount platform, string localCachePath)
+    {
+        var path = IOPath.ExpandEnvironmentVariables(accFile, platform.FolderPath).Split("::")[1];
+        var selector = accFile.Split("::")[2];
+
+        JToken? js = null;
+        JTokenHelper.TryReadJsonFile(path, ref js);
+        if (js == null)
+            return true;
+
+        var originalValue = TrySelectJsonToken(js, selector, platform);
+        if (originalValue == null)
+            return true;
+
+        // Save if it's JUST getting the value
+        if (!accFile.StartsWith("JSON_SELECT_"))
+        {
+            JTokenHelper.SaveJsonFile(Path.Combine(localCachePath, savedFile), originalValue);
+            return true;
+        }
+
+        // Otherwise, if it's selecting a part of it
+        var firstResult = accFile.StartsWith("JSON_SELECT_FIRST");
+        var delimiter = firstResult
+            ? accFile.Split("JSON_SELECT_FIRST")[1].Split("::")[0]
+            : accFile.Split("JSON_SELECT_LAST")[1].Split("::")[0];
+
+        var originalValueString = originalValue.ToString();
+        if (string.IsNullOrEmpty(originalValueString))
+            return true;
+        originalValueString = IOPath.CleanPathIlegalCharacter(firstResult ? originalValueString.Split(delimiter).First() : originalValueString.Split(delimiter).Last());
+
+        IOPath.DirCreateByNotExists(localCachePath);
+        JTokenHelper.SaveJsonFile(Path.Combine(localCachePath, savedFile), originalValueString);
+        return true;
+    }
+
+    /// <summary>
+    /// 从 JSON 中选出要保存的值；选择器匹配多项时按平台规则取其一
+    /// </summary>
+    static JToken? TrySelectJsonToken(JToken js, string selector, PlatformAccount platform)
+    {
+        JToken? originalValue = null;
+
+        try
+        {
+            originalValue = js.SelectToken(selector);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(nameof(CurrnetUserAdd), ex, $"Failed to select token: {selector}");
+        }
+
+        if (originalValue == null)
+        {
+            // 尝试以数组形式再次寻找
+            try
             {
-                var path = IOPath.ExpandEnvironmentVariables(accFile, platform.FolderPath).Split("::")[1];
-                var selector = accFile.Split("::")[2];
+                var tokens = js.SelectTokens(selector);
 
-                JToken? js = null;
-                JTokenHelper.TryReadJsonFile(path, ref js);
-                if (js == null)
-                    continue;
-
-                JToken? originalValue = null;
-
-                try
+                //暂时将就写一个临时的战网处理方法解决问题
+                if (platform.Platform == ThirdpartyPlatform.BattleNet)
                 {
-                    originalValue = js.SelectToken(selector);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(nameof(CurrnetUserAdd), ex, $"Failed to select token: {selector}");
-                }
-
-                if (originalValue == null)
-                {
-                    // 尝试以数组形式再次寻找
-                    try
+                    originalValue = tokens.FirstOrDefault(x =>
                     {
-                        var tokens = js.SelectTokens(selector);
-
-                        //暂时将就写一个临时的战网处理方法解决问题
-                        if (platform.Platform == ThirdpartyPlatform.BattleNet)
-                        {
-                            originalValue = tokens.FirstOrDefault(x =>
-                            {
-                                var temp = x.Parent?.Parent?.Parent?.Parent?["Path"]?.Value<string>();
-                                var temp2 = platform.FolderPath;
-                                if (temp != null && temp2 != null)
-                                    return string.Equals(
-                                        temp.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                                        temp2.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                                        StringComparison.OrdinalIgnoreCase);
-                                return false;
-                            });
-                        }
-                        originalValue ??= tokens.FirstOrDefault();
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error(nameof(CurrnetUserAdd), ex, $"Failed to select tokens: {selector}");
-                    }
+                        var temp = x.Parent?.Parent?.Parent?.Parent?["Path"]?.Value<string>();
+                        var temp2 = platform.FolderPath;
+                        if (temp != null && temp2 != null)
+                            return string.Equals(
+                                temp.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                temp2.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                StringComparison.OrdinalIgnoreCase);
+                        return false;
+                    });
                 }
-
-                if (originalValue == null)
-                    continue;
-
-                // Save if it's JUST getting the value
-                if (!accFile.StartsWith("JSON_SELECT_"))
-                {
-                    JTokenHelper.SaveJsonFile(Path.Combine(localCachePath, savedFile), originalValue);
-                    continue;
-                }
-
-                // Otherwise, if it's selecting a part of it
-                string delimiter;
-                var firstResult = true;
-                if (accFile.StartsWith("JSON_SELECT_FIRST"))
-                {
-                    delimiter = accFile.Split("JSON_SELECT_FIRST")[1].Split("::")[0];
-                }
-                else
-                {
-                    delimiter = accFile.Split("JSON_SELECT_LAST")[1].Split("::")[0];
-                    firstResult = false;
-                }
-
-                var originalValueString = originalValue.ToString();
-                if (string.IsNullOrEmpty(originalValueString))
-                    continue;
-                originalValueString = IOPath.CleanPathIlegalCharacter(firstResult ? originalValueString.Split(delimiter).First() : originalValueString.Split(delimiter).Last());
-
-                IOPath.DirCreateByNotExists(localCachePath);
-                JTokenHelper.SaveJsonFile(Path.Combine(localCachePath, savedFile), originalValueString);
-                continue;
+                originalValue ??= tokens.FirstOrDefault();
             }
-
-            // FILE OR FOLDER
-            if (PathHelper.HandleFileOrFolder(accFile, savedFile, localCachePath, false, platform.FolderPath)) continue;
-
-            if (platform.AllFilesRequired)
+            catch (Exception ex)
             {
-                // Could not find file/folder
-                Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(accFile));
-                return false;
-            }
-            else
-            {
-                Log.Warn(nameof(CurrnetUserAdd), $"{accFile} Could not find file/folder");
+                Log.Error(nameof(CurrnetUserAdd), ex, $"Failed to select tokens: {selector}");
             }
         }
 
-        JTokenHelper.SaveRegJson(regJson, platform.RegJsonPath(name));
-
-        var allIds = JTokenHelper.ReadDict(platform.IdsJsonPath);
-        allIds[uniqueId] = name;
-        File.WriteAllText(platform.IdsJsonPath, SJsonSerializer.Serialize(allIds, GameAccountJsonContext.Default.AccountDictionary));
-        return true;
+        return originalValue;
     }
 
     public string? GetUniqueId(PlatformAccount platform)
