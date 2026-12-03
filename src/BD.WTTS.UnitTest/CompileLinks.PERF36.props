@@ -1,0 +1,14 @@
+<Project>
+  <ItemGroup>
+    <!--
+      PERF36 埋点计数器本体。
+      Steam++.Accelerator 是独立 Exe，测试工程既没有它的 ProjectReference 也没有 InternalsVisibleTo，
+      只能把源码链接进测试程序集，才能对计数器做真正的运行时断言。
+      该文件不依赖任何代理内部类型（只用 BCL + Microsoft.Extensions.Logging），
+      所以链接后不会与测试程序集里其它链接源码产生冲突。
+    -->
+    <Compile Include="..\BD.WTTS.Client.Plugins.Accelerator.ReverseProxy\Diagnostics\Perf36Counters.cs">
+      <LinkBase>Diagnostics</LinkBase>
+    </Compile>
+  </ItemGroup>
+</Project>

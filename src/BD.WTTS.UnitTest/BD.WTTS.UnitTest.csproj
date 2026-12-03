@@ -104,6 +104,7 @@
 	<Import Project="CompileLinks.GM12.props" Condition="Exists('CompileLinks.GM12.props')" />
 	<Import Project="CompileLinks.AS13.props" Condition="Exists('CompileLinks.AS13.props')" />
 	<Import Project="CompileLinks.PB14.props" Condition="Exists('CompileLinks.PB14.props')" />
+	<Import Project="CompileLinks.PERF36.props" Condition="Exists('CompileLinks.PERF36.props')" />
 
 	<Import Project="..\TFM_NETX_WINDOWS.props" />
 

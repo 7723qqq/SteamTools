@@ -10,6 +10,8 @@ static class TunnelRelayHelper
 {
     public static async Task RelayAsync(Stream connection, IDuplexPipe transport, CancellationToken cancellationToken)
     {
+        Perf36Counters.RecordRelaySession();
+
         using var relayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var upstreamToClient = CopyUpstreamToClientAsync(connection, transport.Output, relayCts.Token);
         var clientToUpstream = CopyClientToUpstreamAsync(transport.Input, connection, relayCts.Token);
@@ -73,9 +75,12 @@ static class TunnelRelayHelper
         while (true)
         {
             var memory = output.GetMemory();
+            // GetMemory() 的缓冲长度在 Advance / Flush 之后不再可用，先取出来供埋点使用
+            var memoryLength = memory.Length;
             var bytesRead = await connection.ReadAsync(memory, cancellationToken).ConfigureAwait(false);
             if (bytesRead == 0)
                 break;
+            Perf36Counters.RecordUpstreamRound(bytesRead, memoryLength);
             output.Advance(bytesRead);
             var flushResult = await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             if (flushResult.IsCompleted)
@@ -89,22 +94,28 @@ static class TunnelRelayHelper
         {
             var result = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
             var buffer = result.Buffer;
+            var segments = 0;
             if (!buffer.IsEmpty)
             {
                 if (buffer.IsSingleSegment)
                 {
                     await connection.WriteAsync(buffer.First, cancellationToken).ConfigureAwait(false);
+                    segments = 1;
                 }
                 else
                 {
                     foreach (var segment in buffer)
                     {
                         if (!segment.IsEmpty)
+                        {
                             await connection.WriteAsync(segment, cancellationToken).ConfigureAwait(false);
+                            segments++;
+                        }
                     }
                 }
             }
 
+            Perf36Counters.RecordDownstreamRound(buffer.Length, segments);
             input.AdvanceTo(buffer.End);
             if (result.IsCompleted)
                 break;
