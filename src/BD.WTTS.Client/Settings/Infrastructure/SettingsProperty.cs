@@ -1,3 +1,4 @@
+// 本文件属于 ref/Common 中 BD.Common.Settings.V4 的分叉，改动需同步上游，差异清单见同目录 README.md。
 // ReSharper disable once CheckNamespace
 namespace BD.WTTS.Settings;
 
@@ -6,42 +7,19 @@ namespace BD.WTTS.Settings;
 /// </summary>
 /// <typeparam name="TValue"></typeparam>
 /// <typeparam name="TSettings"></typeparam>
-public class SettingsProperty<TValue, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TSettings> : SettingsPropertyBase<TValue>, IDisposable, INotifyPropertyChanged
+/// <remarks>
+/// 构造、OnChange、SetValue、Save、RaiseValueChanged、Reset、ToString 与 Dispose 由
+/// <see cref="SettingsPropertyCore{TValue, TSettings}"/> 提供，这里只保留引用类型特有的三处语义。
+/// </remarks>
+public class SettingsProperty<TValue, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TSettings> : SettingsPropertyCore<TValue, TSettings>
     where TValue : class
     where TSettings : new()
 {
-    readonly Action<TSettings, TValue?> setter;
-    readonly Func<TSettings, TValue?> getter;
-    IDisposable? disposable;
-    readonly IOptionsMonitor<TSettings> monitor;
-    bool disposedValue;
-
-    protected sealed override TValue? ModelValue => getter(monitor.CurrentValue);
-
-    public SettingsProperty(TValue? @default = default, bool autoSave = true, [CallerMemberName] string? propertyName = null)
+    public SettingsProperty(TValue? @default = default, bool autoSave = true, [CallerMemberName] string? propertyName = null) : base(@default, autoSave, propertyName)
     {
-        var settingsType = typeof(TSettings);
-        PropertyName = propertyName.ThrowIsNull();
-        AutoSave = autoSave;
-        Default = @default;
-        (getter, setter) = SettingsPropertyAccessors<TSettings, TValue?>.Get(PropertyName);
-        monitor = Ioc.Get<IOptionsMonitor<TSettings>>();
-        this.value = getter(monitor.CurrentValue);
-        SetProperties(settingsType, propertyName);
-        disposable = monitor.OnChange(OnChange);
     }
 
-    void OnChange(TSettings settings)
-    {
-        if (!CanOnChange(settings, PropertyName))
-            return;
-
-        SetValue(getter(settings), false);
-    }
-
-    public override string PropertyName { get; }
-
-    protected virtual TValue? GetActualValue()
+    protected override TValue? GetActualValue()
     {
         if (typeof(TValue) == typeof(string))
         {
@@ -55,102 +33,26 @@ public class SettingsProperty<TValue, [DynamicallyAccessedMembers(DynamicallyAcc
         }
     }
 
-    protected virtual void SetModelValue(TValue? value)
+    protected override void SetModelValue(TValue? value)
     {
         if (typeof(TValue) == typeof(string))
         {
             if (value != default && string.IsNullOrWhiteSpace(value?.ToString()))
                 value = default;
         }
-        setter(monitor.CurrentValue, value); // 赋值模型类属性
+        base.SetModelValue(value); // 赋值模型类属性
     }
 
-    protected override TValue? ActualValue
-    {
-        get => GetActualValue();
-        set
-        {
-            SetValue(value);
-        }
-    }
+    /// <summary>
+    /// 值等于默认值时向模型类属性写 <see langword="null"/>，避免把默认值写进配置文件
+    /// </summary>
+    protected override TValue? GetSetterValue(TValue? value)
+        => EqualityComparer<TValue?>.Default.Equals(value, Default) ? default : value;
 
     public TValue? Value
     {
         get => ActualValue;
         set => ActualValue = value;
-    }
-
-    public override TValue? Default { get; set; }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    void SetValue(TValue? value, bool save = true)
-    {
-        lock (GetSynchronizationRoot<TSettings>())
-        {
-            if (Equals(value, this.value))
-                return; // 值相同无变化
-
-            var oldValue = this.value;
-            this.value = value;
-            var setterValue = EqualityComparer<TValue?>.Default.Equals(value, Default) ? default : value;
-            SetModelValue(setterValue);
-            OnValueChanged(oldValue, value);
-            if (save && AutoSave)
-                Save();
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Save() => ISettings.TrySave(typeof(TSettings), monitor, true);
-
-    public override void RaiseValueChanged(bool notSave = false)
-    {
-        lock (GetSynchronizationRoot<TSettings>())
-        {
-            var setterValue = EqualityComparer<TValue?>.Default.Equals(value, Default) ? default : value;
-            SetModelValue(setterValue);
-            OnValueChanged(value, value);
-            if (!notSave && AutoSave)
-                Save();
-        }
-    }
-
-    public override void Reset(bool save = true)
-    {
-        lock (GetSynchronizationRoot<TSettings>())
-        {
-            var oldValue = value;
-            SetModelValue(value = Default);
-            OnValueChanged(oldValue, value);
-            if (save && AutoSave)
-                Save();
-        }
-    }
-
-    public override string ToString() => value?.ToString() ?? string.Empty;
-
-    protected virtual void Dispose(bool disposing)
-    {
-        if (!disposedValue)
-        {
-            if (disposing)
-            {
-                // 释放托管状态(托管对象)
-                disposable?.Dispose();
-            }
-
-            // 释放未托管的资源(未托管的对象)并重写终结器
-            // 将大型字段设置为 null
-            disposable = null;
-            disposedValue = true;
-        }
-    }
-
-    public void Dispose()
-    {
-        // 不要更改此代码。请将清理代码放入“Dispose(bool disposing)”方法中
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
     }
 }
 
