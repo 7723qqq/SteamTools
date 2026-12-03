@@ -10,8 +10,20 @@ namespace BD.WTTS.UI.Views.Controls;
 [PseudoClasses(":topleft", ":topright", ":bottomleft", ":bottomright")]
 public class SnackbarManager : TemplatedControl, IManagedNotificationManager
 {
+    const string TAG = nameof(SnackbarManager);
+
+    /// <summary>
+    /// 模板应用前排队等待显示的通知上限，超出时丢弃最早的并记录日志
+    /// </summary>
+    const int maxPendingCount = 20;
+
     private IList? _items;
     private AdornerLayer? _adornerLayer;
+
+    /// <summary>
+    /// 模板尚未应用（<see cref="_items"/> 为空）时排队等待显示的通知，避免静默丢弃
+    /// </summary>
+    private readonly List<object> pendingContents = new();
 
     /// <summary>
     /// Defines the <see cref="Position"/> property.
@@ -81,11 +93,22 @@ public class SnackbarManager : TemplatedControl, IManagedNotificationManager
     {
         var itemsControl = e.NameScope.Find<Panel>("PART_Items");
         _items = itemsControl?.Children;
+        FlushPendingContents();
     }
 
-    public void Show(string message, string? title = null, NotificationType notificationType = NotificationType.Information)
+    /// <summary>
+    /// 显示一条通知
+    /// </summary>
+    /// <param name="message">消息文本</param>
+    /// <param name="title">标题</param>
+    /// <param name="notificationType">通知类型</param>
+    /// <param name="expiration">
+    /// 过期时间，<see langword="null"/> 表示沿用 <see cref="INotification.Expiration"/> 的默认值，
+    /// <see cref="TimeSpan.Zero"/> 表示不自动关闭
+    /// </param>
+    public void Show(string message, string? title = null, NotificationType notificationType = NotificationType.Information, TimeSpan? expiration = null)
     {
-        Show(new Avalonia.Controls.Notifications.Notification(title, message, notificationType));
+        Show(new Avalonia.Controls.Notifications.Notification(title, message, notificationType, expiration));
     }
 
     public void Show(INotification content)
@@ -97,6 +120,13 @@ public class SnackbarManager : TemplatedControl, IManagedNotificationManager
     public async void Show(object content)
     {
         var notification = content as INotification;
+
+        if (_items == null)
+        {
+            // 模板尚未应用，直接加入 _items 会被静默丢弃
+            EnqueuePendingContent(content, notification?.Message ?? content?.ToString());
+            return;
+        }
 
         var infoBarControl = new Snackbar
         {
@@ -156,6 +186,38 @@ public class SnackbarManager : TemplatedControl, IManagedNotificationManager
         infoBarControl.Close();
     }
 
+    /// <summary>
+    /// 模板尚未应用时排队等待显示，超出上限时丢弃最早的并记录日志
+    /// </summary>
+    void EnqueuePendingContent(object content, string? message)
+    {
+        if (pendingContents.Count >= maxPendingCount)
+        {
+            pendingContents.RemoveAt(0);
+            Log.Warn(TAG, "排队等待显示的通知已达上限 {0}，丢弃最早的一条", maxPendingCount);
+        }
+
+        pendingContents.Add(content);
+        Log.Warn(TAG, "通知宿主模板尚未应用，通知已排队等待显示: {0}", message);
+    }
+
+    /// <summary>
+    /// 模板应用后补发排队等待显示的通知
+    /// </summary>
+    void FlushPendingContents()
+    {
+        if (_items == null || pendingContents.Count == 0)
+            return;
+
+        var pending = pendingContents.ToArray();
+        pendingContents.Clear();
+
+        foreach (var content in pending)
+        {
+            Show(content);
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -182,7 +244,17 @@ public class SnackbarManager : TemplatedControl, IManagedNotificationManager
             adornerLayer.Children.Add(this);
             AdornerLayer.SetAdornedElement(this, adornerLayer);
         }
+        else if (adornerLayer is null)
+        {
+            // 宿主尚未挂到视觉树时拿不到装饰层，通知会排队到模板应用后再显示
+            Log.Warn(TAG, "Install failed, adorner layer not found, notifications will be queued");
+        }
     }
+
+    /// <summary>
+    /// 是否已挂到宿主的装饰层，未安装时通知只会排队等待
+    /// </summary>
+    internal bool IsInstalled => _adornerLayer != null;
 
     internal void Uninstall()
     {
@@ -234,6 +306,7 @@ public class SnackbarManager : TemplatedControl, IManagedNotificationManager
         //    kvp.Close();
         //}
 
+        pendingContents.Clear();
         _items?.Clear();
     }
 }

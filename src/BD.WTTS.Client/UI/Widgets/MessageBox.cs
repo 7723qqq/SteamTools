@@ -107,6 +107,7 @@ public static partial class MessageBox
 
     const string default_caption = AssemblyInfo.Trademark;
     const Button default_button = Button.OK;
+    const string TAG = nameof(MessageBox);
     static readonly IMessageBoxService? mbcs = IMessageBoxService.Instance;
     public const Button OKCancel = Button.OKCancel;
 
@@ -114,9 +115,16 @@ public static partial class MessageBox
     public static async Task<Result> ShowAsync(
         string messageBoxText, string caption = default_caption, Button button = default_button, Image icon = default, DontPromptType rememberChooseKey = default)
     {
+        // 显示层消毒，完整详情仍写入日志
+        var text = DisplayLayerHelper.SanitizeText(messageBoxText);
+        if (!string.Equals(text, messageBoxText, StringComparison.Ordinal))
+        {
+            Log.Warn(TAG, "消息框文本已消毒，完整内容: {0}", messageBoxText);
+        }
+
         if (mbcs != null)
         {
-            return await mbcs.ShowAsync(messageBoxText, caption, button, icon);
+            return await mbcs.ShowAsync(text, caption, button, icon);
         }
 
         var isDoNotShow = rememberChooseKey != DontPromptType.Undefined;
@@ -127,12 +135,21 @@ public static partial class MessageBox
             return Result.OK;
         }
 
+        if (text.Length == 0)
+        {
+            // 只有原始文本本身为空才会走到这里（消毒不会让非空文本变成空）：
+            // 不弹空白对话框，按取消返回以免确认破坏性操作
+            Log.Warn(TAG, "消息框文本为空，没有可展示内容");
+            return Result.Cancel;
+        }
+
         var viewModel = new MessageBoxWindowViewModel
         {
-            Content = messageBoxText,
+            Content = text,
             IsCancelcBtn = button == OKCancel,
             IsShowRememberChoose = isDoNotShow,
         };
+        viewModel.SetIcon(icon);
 
         var r = await IWindowManager.Instance.ShowTaskDialogAsync(
             viewModel, caption, isDialog: false, isCancelButton: viewModel.IsCancelcBtn);
