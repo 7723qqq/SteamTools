@@ -137,8 +137,15 @@ public sealed class AvaloniaWindowManagerImpl : IWindowManager
         }
         else if (isRememberChooseFooter)
         {
+            var checkBox = new CheckBox { Content = Strings.RememberChooseNotToAskAgain, };
+            if (viewModel is MessageBoxWindowViewModel messageBoxViewModel)
+            {
+                // 复选框必须写回视图模型：否则勾选状态到不了调用方，"不再提醒"永远不会生效
+                checkBox.IsChecked = messageBoxViewModel.RememberChoose;
+                checkBox.IsCheckedChanged += (_, _) => messageBoxViewModel.RememberChoose = checkBox.IsChecked == true;
+            }
             td.FooterVisibility = TaskDialogFooterVisibility.Always;
-            td.Footer = new CheckBox { Content = Strings.RememberChooseNotToAskAgain, };
+            td.Footer = checkBox;
         }
 
         if (isRetryButton)

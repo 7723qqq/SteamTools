@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 
 namespace BD.WTTS.UI.Views.Pages;
 
@@ -61,5 +62,14 @@ public partial class Settings_UI : UserControl
         InitializeComponent();
         if (ColorListBox != null)
             ColorListBox.ItemsSource = PredefinedColors;
+    }
+
+    /// <summary>
+    /// 撤销入口：清空已记住的"不再提醒"，之后每次都会重新询问
+    /// </summary>
+    void ResetMessageBoxDontPrompts_Click(object? sender, RoutedEventArgs e)
+    {
+        MessageBox.ClearRememberChoose();
+        Log.Info(nameof(Settings_UI), "已清空不再提醒的消息框设置");
     }
 }
