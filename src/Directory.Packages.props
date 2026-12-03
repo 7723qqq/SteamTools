@@ -3,5 +3,12 @@
   <ItemGroup>
     <!-- BD.WTTS.Client.Tools.Publish 的签名校验改用官方程序集，不再内嵌上游源码 -->
     <PackageVersion Include="System.Management.Automation" Version="7.2.4" />
+    <!-- System.Management.Automation 7.2.4 的传递依赖 System.Security.Cryptography.Pkcs 6.0.1 受
+         CVE-2023-29331（GHSA-555c-2p6r-68mm，NuGet 漏洞库受影响区间 [6.0.0, 6.0.2]）影响，6.0.3 已修复。
+         固定 6.0.3 而不是更高的 6.0.x：6.0.3 的依赖与 6.0.1 逐项相同（net6.0 组都只依赖
+         System.Formats.Asn1 6.0.0），抬版本不改动包图；6.0.5 起 net6.0 组不再声明 System.Formats.Asn1，
+         会让包图发生变化。中央包管理下 PackageVersion 只作用于直接引用，
+         所以 BD.WTTS.Client.Tools.Publish 里另有一条同名直接引用让它真正生效。 -->
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="6.0.3" />
   </ItemGroup>
 </Project>

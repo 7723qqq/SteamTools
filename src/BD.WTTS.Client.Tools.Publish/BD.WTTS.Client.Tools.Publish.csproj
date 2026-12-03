@@ -93,6 +93,11 @@
 		<PackageReference Include="System.Security.Cryptography.ProtectedData" />
 		<!-- MSIXHelper 的签名校验用官方 System.Management.Automation，不再内嵌上游源码 -->
 		<PackageReference Include="System.Management.Automation" />
+		<!-- 把 SMA 7.2.4 的传递依赖 System.Security.Cryptography.Pkcs 从 6.0.1（CVE-2023-29331）抬到
+		     src/Directory.Packages.props 里固定的 6.0.3。中央包管理下 PackageVersion 只作用于直接引用，
+		     这里加一条直接引用即可覆盖传递依赖的 6.0.1，且不影响其它工程的包图
+		     （不开 CentralPackageTransitivePinningEnabled）。 -->
+		<PackageReference Include="System.Security.Cryptography.Pkcs" />
 	</ItemGroup>
 
 	<ItemGroup>
