@@ -44,10 +44,9 @@ partial class ProxyService
 
         if (!proxyDomains.Any_Nullable())
         {
-            // 没有勾选任何加速项时继续启动只会先弹一条警告、再弹「启动成功」，两条提示互相矛盾，
-            // 而且此时没有任何域名需要加速，服务启动后也不会产生加速效果。
-            // 脚本注入仍然需要代理服务，所以仅在脚本也未启用时中止。
-            if (!isEnableScript)
+            // 没有勾选任何加速项时继续启动只会先弹一条警告、再弹「启动成功」，两条提示互相矛盾。
+            // 只有「仅脚本」在当前代理模式下真的能工作时才保留启动，见 ShouldStartWithScriptsOnly。
+            if (!ShouldStartWithScriptsOnly(isEnableScript, GetEffectiveProxyMode()))
                 return Strings.CommunityFix_AccEmpty;
             Toast.Show(ToastIcon.Warning, Strings.CommunityFix_AccEmpty);
         }
@@ -380,6 +379,29 @@ partial class ProxyService
         (UserService.Current.User?.Id ?? Guid.Empty) == Guid.Empty
             ? Strings.Error_PleaseLoginWattToolKit
             : Strings.CommunityFix_ItemsEmpty;
+
+    /// <summary>
+    /// 当前生效的代理模式：取设置值，设置值无效时回退到默认模式（与启动流程中桌面平台取值方式一致）
+    /// </summary>
+    static ProxyMode GetEffectiveProxyMode()
+    {
+        var mode = ProxySettings.ProxyMode.Value;
+        return mode.IsDefined() ? mode : defaultProxyMode;
+    }
+
+    /// <summary>
+    /// 未勾选任何加速项时，是否仍应为了脚本注入而启动代理服务
+    /// </summary>
+    /// <remarks>
+    /// 脚本注入的唯一入口是 <see cref="IReverseProxyService.Constants.LocalDomain"/>，
+    /// 而 Hosts 模式下该域名只有在存在加速项时才会写进 hosts（见本文件 Hosts 分支），
+    /// 因此 Hosts 模式下「仅脚本」启动既没有加速也没有脚本注入，只会先弹警告再弹「启动成功」。
+    /// 只有 System / PAC 等系统代理接管全部流量的模式才真的需要这个例外。
+    /// </remarks>
+    /// <param name="isEnableScript">是否启用脚本</param>
+    /// <param name="proxyMode">当前生效的代理模式</param>
+    internal static bool ShouldStartWithScriptsOnly(bool isEnableScript, ProxyMode proxyMode) =>
+        isEnableScript && proxyMode != ProxyMode.Hosts;
 
     /// <summary>
     /// 停止代理服务

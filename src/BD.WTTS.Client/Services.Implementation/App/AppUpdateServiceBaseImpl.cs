@@ -707,7 +707,8 @@ public abstract class AppUpdateServiceBaseImpl : ReactiveObject, IAppUpdateServi
     void StartUpdate()
     {
         // 下载进行中再次触发时直接返回：DownloadUpdate 会因 isDownloading 早退，
-        // 若此时仍把 IsNotStartUpdateing 置为 false，界面会一直停留在「更新中」且无法再次开始。
+        // 此时若仍把 IsNotStartUpdateing 置为 false，界面会在本次下载结束（其 finally 复位）之前
+        // 一直显示「更新中」；而条件不满足时还会额外打开一次应用商店。
         if (isDownloading) return;
 
         if (IsSupportedServerDistribution &&

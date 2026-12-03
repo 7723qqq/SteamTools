@@ -98,4 +98,35 @@ public sealed class UX23ProxyStartErrorMessageTest
             Assert.That(message, Does.Not.Contain("Exception"));
         });
     }
+
+    /// <summary>
+    /// 未勾选任何加速项时的「仅脚本」例外只能覆盖脚本注入真正能工作的模式（#7）
+    /// </summary>
+    /// <remarks>
+    /// Hosts 模式下脚本注入入口 <c>local.steampp.net</c> 只有在存在加速项时才会写进 hosts，
+    /// 因此默认模式下继续启动只会先弹「没有启用任何加速项！！」再弹「启动成功」。
+    /// </remarks>
+    [Test]
+    public void HostsModeNeverStartsWithScriptsOnly()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: true, ProxyMode.Hosts), Is.False,
+                "Hosts 模式下既没有加速也没有脚本注入，必须中止启动");
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: false, ProxyMode.Hosts), Is.False);
+        });
+    }
+
+    [Test]
+    public void SystemAndPacModesKeepTheScriptsOnlyStart()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: true, ProxyMode.System), Is.True,
+                "系统代理接管全部流量，仅脚本模式仍可用");
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: true, ProxyMode.PAC), Is.True);
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: false, ProxyMode.System), Is.False);
+            Assert.That(ProxyService.ShouldStartWithScriptsOnly(isEnableScript: false, ProxyMode.PAC), Is.False);
+        });
+    }
 }
