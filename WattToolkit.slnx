@@ -7,7 +7,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/0.Root/">
-    <File Path=".github/workflows/CI.yml" />
+    <File Path=".github/workflows/CI.yml.bak" />
     <File Path=".gitignore" />
     <File Path=".gitmodules" />
     <File Path="nuget.config" />
