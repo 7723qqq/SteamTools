@@ -451,8 +451,12 @@ public sealed class QUAL31ProxyServiceSplitTest
     }
 
     /// <summary>
-    /// 服务端令牌失败提示的两个分支映射不得被改写
+    /// 服务端令牌失败提示的两个分支映射：未登录 → 提示先登录，已登录 → 专属的令牌获取失败文案
     /// </summary>
+    /// <remarks>
+    /// FIX43 把已登录分支从 <c>Strings.CommunityFix_ItemsEmpty</c>（与实际原因不符）换成
+    /// <c>Strings.CommunityFix_ServerProxyTokenFailed</c>，断言强度不变：两个分支仍然各自钉住确切资源键。
+    /// </remarks>
     [Test]
     public void ServerSideProxyTokenErrorMessageKeepsBothBranches()
     {
@@ -462,9 +466,9 @@ public sealed class QUAL31ProxyServiceSplitTest
         {
             Assert.That(code, Does.Contain("(UserService.Current.User?.Id ?? Guid.Empty) == Guid.Empty"));
             Assert.That(code, Does.Contain("? Strings.Error_PleaseLoginWattToolKit"));
-            Assert.That(code, Does.Contain(": Strings.CommunityFix_ItemsEmpty;"));
+            Assert.That(code, Does.Contain(": Strings.CommunityFix_ServerProxyTokenFailed;"));
             Assert.That(Strings.Error_PleaseLoginWattToolKit, Is.Not.Null.And.Not.Empty);
-            Assert.That(Strings.CommunityFix_ItemsEmpty, Is.Not.Null.And.Not.Empty);
+            Assert.That(Strings.CommunityFix_ServerProxyTokenFailed, Is.Not.Null.And.Not.Empty);
         });
     }
 

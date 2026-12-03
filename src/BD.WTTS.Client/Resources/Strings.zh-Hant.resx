@@ -3142,4 +3142,34 @@ AAAAA-BBBBB-CCCC3</value>
   <data name="Settings_Steam_PathNativeRestart" xml:space="preserve">
     <value>Steam 路徑已更新。如果本機 Steam 元件已載入，請重新啟動 Watt Toolkit 以切換元件路徑。</value>
   </data>
+  <data name="LocalAuth_NoSearchResult" xml:space="preserve">
+    <value>無搜尋結果</value>
+  </data>
+  <data name="LocalAuth_CloudCopyRemains" xml:space="preserve">
+    <value>只會刪除本機令牌，雲端副本仍然保留。</value>
+  </data>
+  <data name="LocalAuth_IfCloudDeleteFails" xml:space="preserve">
+    <value>若雲端副本刪除失敗，</value>
+  </data>
+  <data name="LocalAuth_ImportFailedLines" xml:space="preserve">
+    <value>匯入失敗，請檢查第 {0} 行的資料是否正確</value>
+  </data>
+  <data name="CommunityFix_IcuTestFail" xml:space="preserve">
+    <value>系統 ICU 元件異常導致加速啟動失敗，請安裝最新的 Windows 更新修補程式，或改用 NLS 後重新啟動程式再試</value>
+  </data>
+  <data name="CommunityFix_DeserializeSettingsFail" xml:space="preserve">
+    <value>讀取加速設定失敗，請重新啟動程式後重試</value>
+  </data>
+  <data name="CommunityFix_StartProxyUnhandledException" xml:space="preserve">
+    <value>啟動網路加速時發生未處理的例外，請重新啟動程式後重試</value>
+  </data>
+  <data name="CommunityFix_ServerProxyTokenFailed" xml:space="preserve">
+    <value>取得伺服器端加速權杖失敗，請檢查網路連線後重試</value>
+  </data>
+  <data name="RememberChooseResetSuccess" xml:space="preserve">
+    <value>已重設全部「不再提醒」設定，之後會重新詢問</value>
+  </data>
+  <data name="UserChange_DeleteUserDataIrreversible" xml:space="preserve">
+    <value>勾選下方的選項後，被刪除的本機 Steam 快取資料將無法復原。</value>
+  </data>
 </root>

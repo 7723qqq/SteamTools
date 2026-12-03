@@ -491,9 +491,12 @@ partial class ProxyService
             StartProxyResultCode.BindPortError => Strings.Error_BindPortError_.Format(ports),
             StartProxyResultCode.ListenerBindFailed => string.Format(Strings.L10nAccel_121, ports),
             StartProxyResultCode.IpcCallFailOrDefault => Strings.L10nAccel_068,
-            // ICU 检测失败、设置反序列化失败、未处理异常与未知失败码没有可用的专属资源，
-            // 统一提示「启动网络加速失败」，具体失败码写入日志；
-            // 不再拼接内部枚举名，也不再把异常堆栈弹给用户。
+            // ICU 检测失败、设置反序列化失败与未处理异常各自有专属资源串（FIX43 补齐），
+            // 提示只给用户可行动的一句话，不拼接内部枚举名，也不把异常堆栈弹给用户
+            StartProxyResultCode.IcuTestFail => Strings.CommunityFix_IcuTestFail,
+            StartProxyResultCode.DeserializeReverseProxySettingsFail => Strings.CommunityFix_DeserializeSettingsFail,
+            StartProxyResultCode.Exception => Strings.CommunityFix_StartProxyUnhandledException,
+            // 未知失败码（将来新增的枚举值）统一提示「启动网络加速失败」，具体失败码写入日志
             _ => Strings.CommunityFix_OnRunCatch,
         };
     }
@@ -501,10 +504,14 @@ partial class ProxyService
     /// <summary>
     /// 服务端加速令牌获取失败时的提示：未登录时提示先登录，已登录时提示检查网络
     /// </summary>
+    /// <remarks>
+    /// 已登录分支原先复用 <c>Strings.CommunityFix_ItemsEmpty</c>（「获取加速信息失败」类文案），
+    /// 与「令牌获取失败」的实际原因不符，FIX43 换成专属资源串 <c>Strings.CommunityFix_ServerProxyTokenFailed</c>。
+    /// </remarks>
     internal static string GetServerSideProxyTokenErrorMessage() =>
         (UserService.Current.User?.Id ?? Guid.Empty) == Guid.Empty
             ? Strings.Error_PleaseLoginWattToolKit
-            : Strings.CommunityFix_ItemsEmpty;
+            : Strings.CommunityFix_ServerProxyTokenFailed;
 
     /// <summary>
     /// 当前生效的代理模式：取设置值，设置值无效时回退到默认模式（与启动流程中桌面平台取值方式一致）

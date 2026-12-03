@@ -296,8 +296,8 @@ public partial class AuthenticatorImportPageViewModel : ViewModelBase
         }
         else
         {
-            // 括号内是文件中的真实行号；没有可用的「第 N 行」资源串，数字本身与语言无关
-            Toast.Show(ToastIcon.Error, $"{Strings.L10nAuthIdle_Text080} ({string.Join(", ", result.FailedLines)})");
+            // 行号是文件中的真实行号，数字本身与语言无关，由资源串提供「第 N 行」文案
+            Toast.Show(ToastIcon.Error, Strings.LocalAuth_ImportFailedLines.Format(string.Join(", ", result.FailedLines)));
         }
     }
 

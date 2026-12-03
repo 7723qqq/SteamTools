@@ -15007,5 +15007,95 @@ namespace BD.WTTS.Client.Resources {
         public static string LogConsole_CommandHint => ResourceManager.GetString(nameof(LogConsole_CommandHint), resourceCulture);
         public static string Settings_Storage_AppFolder => ResourceManager.GetString(nameof(Settings_Storage_AppFolder), resourceCulture);
         public static string Settings_Storage_OpenFolder => ResourceManager.GetString(nameof(Settings_Storage_OpenFolder), resourceCulture);
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 无搜索结果.
+        /// </summary>
+        public static string LocalAuth_NoSearchResult {
+            get {
+                return ResourceManager.GetString("LocalAuth_NoSearchResult", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 只会删除本地令牌，云端副本仍然保留。.
+        /// </summary>
+        public static string LocalAuth_CloudCopyRemains {
+            get {
+                return ResourceManager.GetString("LocalAuth_CloudCopyRemains", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 若云端副本删除失败，.
+        /// </summary>
+        public static string LocalAuth_IfCloudDeleteFails {
+            get {
+                return ResourceManager.GetString("LocalAuth_IfCloudDeleteFails", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 导入失败，请检查第 {0} 行的数据是否正确.
+        /// </summary>
+        public static string LocalAuth_ImportFailedLines {
+            get {
+                return ResourceManager.GetString("LocalAuth_ImportFailedLines", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 系统 ICU 组件异常导致加速启动失败，请安装最新的 Windows 更新补丁，或改用 NLS 后重启程序重试.
+        /// </summary>
+        public static string CommunityFix_IcuTestFail {
+            get {
+                return ResourceManager.GetString("CommunityFix_IcuTestFail", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 读取加速设置失败，请重新启动程序后重试.
+        /// </summary>
+        public static string CommunityFix_DeserializeSettingsFail {
+            get {
+                return ResourceManager.GetString("CommunityFix_DeserializeSettingsFail", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 启动网络加速时发生未处理的异常，请重新启动程序后重试.
+        /// </summary>
+        public static string CommunityFix_StartProxyUnhandledException {
+            get {
+                return ResourceManager.GetString("CommunityFix_StartProxyUnhandledException", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 获取服务端加速令牌失败，请检查网络连接后重试.
+        /// </summary>
+        public static string CommunityFix_ServerProxyTokenFailed {
+            get {
+                return ResourceManager.GetString("CommunityFix_ServerProxyTokenFailed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 已重置全部「不再提醒」设置，之后会重新询问.
+        /// </summary>
+        public static string RememberChooseResetSuccess {
+            get {
+                return ResourceManager.GetString("RememberChooseResetSuccess", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to 勾选下方的选项后，被删除的本地 Steam 缓存数据将无法恢复。.
+        /// </summary>
+        public static string UserChange_DeleteUserDataIrreversible {
+            get {
+                return ResourceManager.GetString("UserChange_DeleteUserDataIrreversible", resourceCulture);
+            }
+        }
     }
 }

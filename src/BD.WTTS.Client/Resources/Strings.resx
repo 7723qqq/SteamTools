@@ -5099,4 +5099,14 @@
 	<data name="LogConsole_CommandHint" xml:space="preserve"><value>输入指令，键入 / 查看建议</value></data>
 	<data name="Settings_Storage_AppFolder" xml:space="preserve"><value>程序目录</value></data>
 	<data name="Settings_Storage_OpenFolder" xml:space="preserve"><value>打开文件夹</value></data>
+	<data name="LocalAuth_NoSearchResult" xml:space="preserve"><value>无搜索结果</value></data>
+	<data name="LocalAuth_CloudCopyRemains" xml:space="preserve"><value>只会删除本地令牌，云端副本仍然保留。</value></data>
+	<data name="LocalAuth_IfCloudDeleteFails" xml:space="preserve"><value>若云端副本删除失败，</value></data>
+	<data name="LocalAuth_ImportFailedLines" xml:space="preserve"><value>导入失败，请检查第 {0} 行的数据是否正确</value></data>
+	<data name="CommunityFix_IcuTestFail" xml:space="preserve"><value>系统 ICU 组件异常导致加速启动失败，请安装最新的 Windows 更新补丁，或改用 NLS 后重启程序重试</value></data>
+	<data name="CommunityFix_DeserializeSettingsFail" xml:space="preserve"><value>读取加速设置失败，请重新启动程序后重试</value></data>
+	<data name="CommunityFix_StartProxyUnhandledException" xml:space="preserve"><value>启动网络加速时发生未处理的异常，请重新启动程序后重试</value></data>
+	<data name="CommunityFix_ServerProxyTokenFailed" xml:space="preserve"><value>获取服务端加速令牌失败，请检查网络连接后重试</value></data>
+	<data name="RememberChooseResetSuccess" xml:space="preserve"><value>已重置全部「不再提醒」设置，之后会重新询问</value></data>
+	<data name="UserChange_DeleteUserDataIrreversible" xml:space="preserve"><value>勾选下方的选项后，被删除的本地 Steam 缓存数据将无法恢复。</value></data>
 </root>
