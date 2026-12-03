@@ -167,35 +167,40 @@ public sealed partial class ProxyService
         var data = ProxyDomains.Items
             .Where(x => x.Items != null)
             .SelectMany(s => s.Items!.Where(w => w.ThreeStateEnable != false))
-            .Select(item =>
-            {
-                //过滤部分选中的子项
-                if (item.Items.Any_Nullable())
-                {
-                    return new AccelerateProjectDTO
-                    {
-                        Name = item.Name,
-                        Port = item.Port,
-                        MatchDomainNames = item.MatchDomainNames,
-                        ForwardDomainNames = item.ForwardDomainNames,
-                        IgnoreSSLCertVerification = item.IgnoreSSLCertVerification,
-                        FakeServerName = item.FakeServerName,
-                        ProxyType = item.ProxyType,
-                        ListenDomainNames = item.ListenDomainNames,
-                        Checked = item.Checked,
-                        Id = item.Id,
-                        Order = item.Order,
-                        FakeUserAgent = item.FakeUserAgent,
-                        Version = item.Version,
-                        ThreeStateEnable = item.ThreeStateEnable,
-                        // 递归过滤子项
-                        Items = item.Items.Where(x => x.ThreeStateEnable != false).ToList()
-                    };
-                }
-                return item;
-            });
+            .Select(static item => FilterEnabledItems(item));
 
         return data;
+    }
+
+    /// <summary>
+    /// 过滤部分选中的子项：有子项时复制一份并递归过滤掉未启用的子项
+    /// </summary>
+    internal static AccelerateProjectDTO FilterEnabledItems(AccelerateProjectDTO item)
+    {
+        //过滤部分选中的子项
+        if (item.Items.Any_Nullable())
+        {
+            return new AccelerateProjectDTO
+            {
+                Name = item.Name,
+                Port = item.Port,
+                MatchDomainNames = item.MatchDomainNames,
+                ForwardDomainNames = item.ForwardDomainNames,
+                IgnoreSSLCertVerification = item.IgnoreSSLCertVerification,
+                FakeServerName = item.FakeServerName,
+                ProxyType = item.ProxyType,
+                ListenDomainNames = item.ListenDomainNames,
+                Checked = item.Checked,
+                Id = item.Id,
+                Order = item.Order,
+                FakeUserAgent = item.FakeUserAgent,
+                Version = item.Version,
+                ThreeStateEnable = item.ThreeStateEnable,
+                // 递归过滤子项
+                Items = item.Items.Where(x => x.ThreeStateEnable != false).ToList()
+            };
+        }
+        return item;
     }
 
     public IReadOnlyCollection<AccelerateProjectDTO>? EnableProxyDomains => GetEnableProxyDomains().ToImmutableArray();
@@ -338,67 +343,74 @@ public sealed partial class ProxyService
         this.RaisePropertyChanged(nameof(IsInitialized));
         RegisterProxyTraySwitch();
 
-        try
-        {
-            await InitializeAccelerateAsync();
-        }
-        catch (Exception ex)
-        {
-            InitializationException = ex;
-            this.RaisePropertyChanged(nameof(InitializationException));
-            Toast.LogAndShowT(ex, nameof(ProxyService),
-                msg: "Accelerate init fail.");
-            return; // 加速项目初始化失败时，中止初始化
-        }
+        // 加速项目初始化失败时，中止初始化
+        if (!await TryInitializeStepAsync(InitializeAccelerateAsync, "Accelerate init fail."))
+            return;
 
-        try
-        {
-            await InitializeScriptAsync();
-        }
-        catch (Exception ex)
-        {
-            InitializationException = ex;
-            this.RaisePropertyChanged(nameof(InitializationException));
-            Toast.LogAndShowT(ex, nameof(ProxyService),
-                msg: "Script init fail.");
-            return; // 脚本数据初始化失败时，中止初始化
-        }
+        // 脚本数据初始化失败时，中止初始化
+        if (!await TryInitializeStepAsync(InitializeScriptAsync, "Script init fail."))
+            return;
 
-        try
-        {
-            await RefreshIpv6Support();
-        }
-        catch (Exception ex)
-        {
-            Toast.LogAndShowT(ex, nameof(ProxyService),
-                msg: "IPv6 refresh fail.");
-            // Ipv6 支持刷新失败时，可忽略
-        }
+        // Ipv6 支持刷新失败时，可忽略
+        await TryRunIgnorableStepAsync(RefreshIpv6Support, "IPv6 refresh fail.");
 
-        try
-        {
-            if (IsProgramStartupRunProxy())
-            {
-                if (platformService.UsePlatformForegroundService)
-                {
-                    await platformService.StartOrStopForegroundServiceAsync(nameof(ProxyService), true);
-                }
-                else
-                {
-                    //ProxyStatus = true;
-                    await StartOrStopProxyService(true);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Toast.LogAndShowT(ex, nameof(ProxyService),
-                msg: "Program startup run proxy fail.");
-            // 程序启动时启动加速服务失败，可忽略
-        }
+        // 程序启动时启动加速服务失败，可忽略
+        await TryRunIgnorableStepAsync(StartProxyOnProgramStartupAsync, "Program startup run proxy fail.");
 
         IsInitialized = true;
         this.RaisePropertyChanged(nameof(IsInitialized));
+    }
+
+    /// <summary>
+    /// 执行一段必须成功的初始化，失败时记录异常并中止后续初始化
+    /// </summary>
+    async Task<bool> TryInitializeStepAsync(Func<Task> step, string failureMessage)
+    {
+        try
+        {
+            await step();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            InitializationException = ex;
+            this.RaisePropertyChanged(nameof(InitializationException));
+            Toast.LogAndShowT(ex, nameof(ProxyService),
+                msg: failureMessage);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 执行一段失败可忽略的初始化
+    /// </summary>
+    async Task TryRunIgnorableStepAsync(Func<Task> step, string failureMessage)
+    {
+        try
+        {
+            await step();
+        }
+        catch (Exception ex)
+        {
+            Toast.LogAndShowT(ex, nameof(ProxyService),
+                msg: failureMessage);
+        }
+    }
+
+    async Task StartProxyOnProgramStartupAsync()
+    {
+        if (IsProgramStartupRunProxy())
+        {
+            if (platformService.UsePlatformForegroundService)
+            {
+                await platformService.StartOrStopForegroundServiceAsync(nameof(ProxyService), true);
+            }
+            else
+            {
+                //ProxyStatus = true;
+                await StartOrStopProxyService(true);
+            }
+        }
     }
 
     bool hasTraySwitch;
@@ -479,39 +491,55 @@ public sealed partial class ProxyService
         try
         {
             ProxyDomains.Clear();
-            try
-            {
-                // 加载代理服务数据；网络不可用时继续尝试本地缓存。
-                var client = IMicroServiceClient.Instance.Accelerate;
-#if DEBUG
-                var stopwatch = Stopwatch.StartNew();
-#endif
-                var result = await client.All().WaitAsync(TimeSpan.FromSeconds(20));
-#if DEBUG
-                stopwatch.Stop();
-                Toast.Show(ToastIcon.Info, Strings.Info_LoadingAgentTakesTime____.Format(stopwatch.ElapsedMilliseconds, result.IsSuccess, result.Code, result.Content?.Count));
-#endif
-                if (result.IsSuccess && result.Content != null)
-                    ProxyDomains.AddOrUpdate(result.Content);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(nameof(ProxyService), ex, "Could not load accelerator projects from the server.");
-            }
+            await LoadAccelerateFromServerAsync();
 
             LoadOrSaveLocalAccelerate();
 
-            if (ProxySettings.SupportProxyServicesStatus.Value.Any_Nullable() && ProxyDomains.Items.Any_Nullable())
-            {
-                var items = FlattenGroupItems(ProxyDomains.Items!);
-                var enableItems = ProxySettings.SupportProxyServicesStatus.Value;
-                RestoreAccelerateEnableAllIds(items, enableItems);
-            }
+            RestoreAccelerateEnableStatus();
         }
         finally
         {
             IsLoadingAccelerate = false;
             accelerateLoadLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// 从服务端加载加速项目；网络不可用时继续尝试本地缓存
+    /// </summary>
+    async Task LoadAccelerateFromServerAsync()
+    {
+        try
+        {
+            // 加载代理服务数据；网络不可用时继续尝试本地缓存。
+            var client = IMicroServiceClient.Instance.Accelerate;
+#if DEBUG
+            var stopwatch = Stopwatch.StartNew();
+#endif
+            var result = await client.All().WaitAsync(TimeSpan.FromSeconds(20));
+#if DEBUG
+            stopwatch.Stop();
+            Toast.Show(ToastIcon.Info, Strings.Info_LoadingAgentTakesTime____.Format(stopwatch.ElapsedMilliseconds, result.IsSuccess, result.Code, result.Content?.Count));
+#endif
+            if (result.IsSuccess && result.Content != null)
+                ProxyDomains.AddOrUpdate(result.Content);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(nameof(ProxyService), ex, "Could not load accelerator projects from the server.");
+        }
+    }
+
+    /// <summary>
+    /// 按已保存的启用状态还原加速项目的勾选
+    /// </summary>
+    void RestoreAccelerateEnableStatus()
+    {
+        if (ProxySettings.SupportProxyServicesStatus.Value.Any_Nullable() && ProxyDomains.Items.Any_Nullable())
+        {
+            var items = FlattenGroupItems(ProxyDomains.Items!);
+            var enableItems = ProxySettings.SupportProxyServicesStatus.Value;
+            RestoreAccelerateEnableAllIds(items, enableItems);
         }
     }
 
@@ -523,35 +551,51 @@ public sealed partial class ProxyService
             "LOCAL_ACCELERATE.json");
         if (ProxyDomains.Items.Any_Nullable())
         {
-            if (IOPath.TryOpen(localAccelerateFilePath,
-                FileMode.Create, FileAccess.Write, FileShare.Read,
-                out var fileStream, out var _))
-            {
-                using var stream = fileStream;
-                Serialization.AccelerateCacheSerializer.Serialize(stream, ProxyDomains.Items);
-            }
+            SaveLocalAccelerate(localAccelerateFilePath);
         }
         else
         {
-            if (File.Exists(localAccelerateFilePath) &&
-                IOPath.TryOpenRead(localAccelerateFilePath,
-                out var fileStream, out var _))
+            LoadLocalAccelerate(localAccelerateFilePath);
+        }
+    }
+
+    /// <summary>
+    /// 把已加载的加速项目写入本地缓存
+    /// </summary>
+    void SaveLocalAccelerate(string localAccelerateFilePath)
+    {
+        if (IOPath.TryOpen(localAccelerateFilePath,
+            FileMode.Create, FileAccess.Write, FileShare.Read,
+            out var fileStream, out var _))
+        {
+            using var stream = fileStream;
+            Serialization.AccelerateCacheSerializer.Serialize(stream, ProxyDomains.Items);
+        }
+    }
+
+    /// <summary>
+    /// 从本地缓存读取加速项目
+    /// </summary>
+    void LoadLocalAccelerate(string localAccelerateFilePath)
+    {
+        if (File.Exists(localAccelerateFilePath) &&
+            IOPath.TryOpenRead(localAccelerateFilePath,
+            out var fileStream, out var _))
+        {
+            using var stream = fileStream;
+            ProxyDomains.Clear();
+            List<AccelerateProjectGroupDTO>? accelerates = null;
+            try
             {
-                using var stream = fileStream;
-                ProxyDomains.Clear();
-                List<AccelerateProjectGroupDTO>? accelerates = null;
-                try
-                {
-                    accelerates = Serialization.AccelerateCacheSerializer.Deserialize(stream);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(nameof(ProxyService), ex, nameof(LoadOrSaveLocalAccelerate));
-                }
-                if (accelerates.Any_Nullable())
-                {
-                    ProxyDomains.AddOrUpdate(accelerates!);
-                }
+                accelerates = Serialization.AccelerateCacheSerializer.Deserialize(stream);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(nameof(ProxyService), ex, nameof(LoadOrSaveLocalAccelerate));
+            }
+            if (accelerates.Any_Nullable())
+            {
+                ProxyDomains.AddOrUpdate(accelerates!);
             }
         }
     }
@@ -638,25 +682,9 @@ public sealed partial class ProxyService
         if (!ProxyStatus && !autoRecoveryPending)
             return;
 
-        if (ProxyStatus &&
-            usesServerSideProxy &&
-            now - lastTokenRefresh >= TimeSpan.FromMinutes(1))
-        {
-            lastTokenRefresh = now;
-            await TryRequestServerSideProxyToken();
-        }
+        await RefreshServerSideProxyTokenIfNeededAsync(now);
 
-        bool running;
-        try
-        {
-            running = reverseProxyService.ProxyRunning;
-        }
-        catch
-        {
-            running = false;
-        }
-
-        if (ProxyStatus && running)
+        if (ProxyStatus && IsProxyRunningSafely())
         {
             autoRecoveryPending = false;
             recoveryBackoff = TimeSpan.FromSeconds(30);
@@ -679,6 +707,45 @@ public sealed partial class ProxyService
             return;
         }
 
+        await RecoverProxyAsync(now);
+    }
+
+    /// <summary>
+    /// 服务端加速的令牌每分钟刷新一次
+    /// </summary>
+    async Task RefreshServerSideProxyTokenIfNeededAsync(DateTimeOffset now)
+    {
+        if (ProxyStatus &&
+            usesServerSideProxy &&
+            now - lastTokenRefresh >= TimeSpan.FromMinutes(1))
+        {
+            lastTokenRefresh = now;
+            await TryRequestServerSideProxyToken();
+        }
+    }
+
+    /// <summary>
+    /// 读取反向代理是否在运行；读取失败时按未运行处理
+    /// </summary>
+    bool IsProxyRunningSafely()
+    {
+        bool running;
+        try
+        {
+            running = reverseProxyService.ProxyRunning;
+        }
+        catch
+        {
+            running = false;
+        }
+        return running;
+    }
+
+    /// <summary>
+    /// 代理掉线后的自动恢复：先停止再启动，失败时退避
+    /// </summary>
+    async Task RecoverProxyAsync(DateTimeOffset now)
+    {
         lastRecovery = now;
         await MainThread2.InvokeOnMainThreadAsync(() =>
         {
@@ -791,24 +858,32 @@ public sealed partial class ProxyService
         var basicsInfo = await IMicroServiceClient.Instance.Script.GM(Strings.Script_UpdateError);
         if (basicsInfo.Code == ApiRspCode.OK && basicsInfo.Content != null)
         {
-            var jspath = await scriptManager.DownloadScriptAsync(basicsInfo.Content.UpdateLink);
-            if (jspath.IsSuccess)
+            await DownloadAndAddBasicsScriptAsync(basicsInfo.Content);
+        }
+    }
+
+    /// <summary>
+    /// 下载 GM.js 并以基础依赖库的身份加入脚本列表
+    /// </summary>
+    async Task DownloadAndAddBasicsScriptAsync(ScriptDTO content)
+    {
+        var jspath = await scriptManager.DownloadScriptAsync(content.UpdateLink);
+        if (jspath.IsSuccess)
+        {
+            var build = await scriptManager.AddScriptAsync(jspath.Content!, content, isCompile: false, order: 1, deleteFile: true, pid: content.Id, ignoreCache: true);
+            if (build.IsSuccess)
             {
-                var build = await scriptManager.AddScriptAsync(jspath.Content!, basicsInfo.Content, isCompile: false, order: 1, deleteFile: true, pid: basicsInfo.Content.Id, ignoreCache: true);
-                if (build.IsSuccess)
+                if (build.Content != null)
                 {
-                    if (build.Content != null)
-                    {
-                        build.Content.IsBasics = true;
-                        ProxyScripts.Insert(0, build.Content);
-                    }
+                    build.Content.IsBasics = true;
+                    ProxyScripts.Insert(0, build.Content);
                 }
-                else
-                    Toast.Show(ToastIcon.Error, build.Message);
             }
             else
-                Toast.Show(ToastIcon.Error, jspath.GetMessageByFormat(Strings.Download_ScriptError_));
+                Toast.Show(ToastIcon.Error, build.Message);
         }
+        else
+            Toast.Show(ToastIcon.Error, jspath.GetMessageByFormat(Strings.Download_ScriptError_));
     }
 
     public async Task AddNewScriptAsync(string filePath)
@@ -902,20 +977,7 @@ public sealed partial class ProxyService
                 {
                     if (build.Content != null)
                     {
-                        model.IsUpdate = false;
-                        model.IsExist = true;
-                        build.Content.IsUpdate = false;
-                        build.Content.IsExist = true;
-                        var basicsItem = Current.ProxyScripts.Items.FirstOrDefault(x => x.Id == model.Id);
-                        if (basicsItem != null)
-                        {
-                            ProxyScripts.Replace(basicsItem, build.Content);
-                        }
-                        else
-                        {
-                            ProxyScripts.Add(build.Content);
-                        }
-                        Toast.Show(ToastIcon.Success, Strings.Download_ScriptOk);
+                        ApplyDownloadedScript(model, build.Content);
                     }
                 }
                 else
@@ -937,6 +999,27 @@ public sealed partial class ProxyService
         {
             model.IsLoading = false;
         }
+    }
+
+    /// <summary>
+    /// 把下载并构建好的脚本替换或新增进列表
+    /// </summary>
+    void ApplyDownloadedScript(ScriptDTO model, ScriptDTO content)
+    {
+        model.IsUpdate = false;
+        model.IsExist = true;
+        content.IsUpdate = false;
+        content.IsExist = true;
+        var basicsItem = Current.ProxyScripts.Items.FirstOrDefault(x => x.Id == model.Id);
+        if (basicsItem != null)
+        {
+            ProxyScripts.Replace(basicsItem, content);
+        }
+        else
+        {
+            ProxyScripts.Add(content);
+        }
+        Toast.Show(ToastIcon.Success, Strings.Download_ScriptOk);
     }
 
     /// <summary>
@@ -989,23 +1072,7 @@ public sealed partial class ProxyService
             await OnExitRestoreHosts();
 
 #if WINDOWS
-            {
-                await platformService.SetAsSystemProxyAsync(false);
-                await platformService.SetAsSystemPACProxyAsync(false);
-                await reverseProxyService.StopProxyAsync();
-                try
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        UseShellExecute = false,
-                        Arguments = "netsh winsock reset",
-                    });
-                }
-                catch
-                {
-                }
-            }
+            await ResetWindowsNetworkAsync();
 #endif
 
             Toast.Show(ToastIcon.Success, Strings.FixNetworkComplete);
@@ -1016,6 +1083,30 @@ public sealed partial class ProxyService
             ex.LogAndShowT(nameof(ProxyService));
         }
     }
+
+#if WINDOWS
+    /// <summary>
+    /// Windows 平台的网络修复：清空系统代理、停止代理服务并重置 winsock
+    /// </summary>
+    async Task ResetWindowsNetworkAsync()
+    {
+        await platformService.SetAsSystemProxyAsync(false);
+        await platformService.SetAsSystemPACProxyAsync(false);
+        await reverseProxyService.StopProxyAsync();
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                Arguments = "netsh winsock reset",
+            });
+        }
+        catch
+        {
+        }
+    }
+#endif
 
     public async Task<bool> RefreshIpv6Support()
     {

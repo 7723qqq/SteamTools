@@ -141,22 +141,28 @@ public sealed partial class SteamConnectService
         IsConnectToSteam = false;
 
         if (IsWatchSteamDownloading)
-        {
-            try
-            {
-                stmService.StopWatchSteamDownloading();
-                InitializeDownloadGameList();
-                stmService.StartWatchSteamDownloading(OnDownloadingAppChanged, OnDownloadingAppRemoved);
-            }
-            catch (Exception ex)
-            {
-                IsWatchSteamDownloading = false;
-                ex.LogAndShowT(nameof(SteamConnectService));
-            }
-        }
+            RestartDownloadWatcher();
 
         if (refresh)
             _ = Task.Run(() => RefreshGamesListAsync(showToast: false));
+    }
+
+    /// <summary>
+    /// Steam 路径变化后重启下载监听
+    /// </summary>
+    void RestartDownloadWatcher()
+    {
+        try
+        {
+            stmService.StopWatchSteamDownloading();
+            InitializeDownloadGameList();
+            stmService.StartWatchSteamDownloading(OnDownloadingAppChanged, OnDownloadingAppRemoved);
+        }
+        catch (Exception ex)
+        {
+            IsWatchSteamDownloading = false;
+            ex.LogAndShowT(nameof(SteamConnectService));
+        }
     }
 
     static bool CopyDownloadState(SteamApp target, SteamApp source)
@@ -339,21 +345,7 @@ public sealed partial class SteamConnectService
                         continue;
                     var (user, country, serverTime) = connection;
 
-                    if (SteamSettings.IsEnableSteamLaunchNotification.Value)
-                        INotificationService.Instance.Notify(
-                            $"{AppResources.Steam_CheckStarted}{(IsSteamChinaLauncher ? AppResources.Steam_SteamChina : AppResources.Steam_SteamWorld)}{Environment.NewLine}{AppResources.Steam_CurrentUser}{user.SteamNickName}{Environment.NewLine}{AppResources.Steam_CurrentIPCountry}{country}{Environment.NewLine}{AppResources.Steam_ServerTime}{serverTime:yyyy-MM-dd HH:mm:ss}",
-                            NotificationType.Message);
-
-                    if (Ioc.Get_Nullable<IPartialGameLibrarySettings>()?.IsAutoAFKApps == true)
-                    {
-                        RunAFKApps();
-                    }
-
-                    if (!SteamUsers.Lookup(user.SteamId64).HasValue)
-                    {
-                        RefreshSteamUsers();
-                        _ = RefreshSteamUsersInfo();
-                    }
+                    OnSteamConnectionEstablished(user, country, serverTime);
                 }
                 catch (Exception ex)
                 {
@@ -366,6 +358,28 @@ public sealed partial class SteamConnectService
                 }
             }
         }, true);
+    }
+
+    /// <summary>
+    /// 新的 Steam 连接建立后的副作用：启动通知、自动挂机与账号列表刷新
+    /// </summary>
+    void OnSteamConnectionEstablished(SteamUser user, string country, DateTimeOffset serverTime)
+    {
+        if (SteamSettings.IsEnableSteamLaunchNotification.Value)
+            INotificationService.Instance.Notify(
+                $"{AppResources.Steam_CheckStarted}{(IsSteamChinaLauncher ? AppResources.Steam_SteamChina : AppResources.Steam_SteamWorld)}{Environment.NewLine}{AppResources.Steam_CurrentUser}{user.SteamNickName}{Environment.NewLine}{AppResources.Steam_CurrentIPCountry}{country}{Environment.NewLine}{AppResources.Steam_ServerTime}{serverTime:yyyy-MM-dd HH:mm:ss}",
+                NotificationType.Message);
+
+        if (Ioc.Get_Nullable<IPartialGameLibrarySettings>()?.IsAutoAFKApps == true)
+        {
+            RunAFKApps();
+        }
+
+        if (!SteamUsers.Lookup(user.SteamId64).HasValue)
+        {
+            RefreshSteamUsers();
+            _ = RefreshSteamUsersInfo();
+        }
     }
 
     // A successful native session is independent of optional launcher command-line metadata.
@@ -613,18 +627,10 @@ public sealed partial class SteamConnectService
     internal async Task RefreshGamesListAsync(bool showToast)
     {
         var cancellation = new CancellationTokenSource();
-        lock (gameListSync)
+        if (!TryBeginGameListRefresh(cancellation))
         {
-            if (disposedValue)
-            {
-                cancellation.Dispose();
-                return;
-            }
-
-            gameListRequested = true;
-            gameListCancellation?.Cancel();
-            gameListCancellation = cancellation;
-            IsLoadingGameList = true;
+            cancellation.Dispose();
+            return;
         }
 
         var acquired = false;
@@ -641,23 +647,7 @@ public sealed partial class SteamConnectService
         }
         catch (OperationCanceledException)
         {
-            var sessionChanged = false;
-            lock (gameListSync)
-            {
-                if (ReferenceEquals(gameListCancellation, cancellation))
-                {
-                    gameListProcessId = -1;
-                    gameListSteamId = -1;
-                    SteamApps.Clear();
-                    sessionChanged = true;
-                }
-            }
-
-            if (sessionChanged)
-            {
-                IsConnectToSteam = false;
-                CurrentSteamUser = null;
-            }
+            HandleGameListSessionChanged(cancellation);
         }
         catch (Exception ex)
         {
@@ -665,18 +655,68 @@ public sealed partial class SteamConnectService
         }
         finally
         {
-            if (acquired) gameListGate.Release();
-            lock (gameListSync)
-            {
-                if (ReferenceEquals(gameListCancellation, cancellation))
-                {
-                    gameListCancellation = null;
-                    IsLoadingGameList = false;
-                }
-            }
-
-            cancellation.Dispose();
+            EndGameListRefresh(cancellation, acquired);
         }
+    }
+
+    /// <summary>
+    /// 登记本次游戏列表加载；服务已释放时返回 false
+    /// </summary>
+    bool TryBeginGameListRefresh(CancellationTokenSource cancellation)
+    {
+        lock (gameListSync)
+        {
+            if (disposedValue)
+                return false;
+
+            gameListRequested = true;
+            gameListCancellation?.Cancel();
+            gameListCancellation = cancellation;
+            IsLoadingGameList = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 加载被新的会话打断时清空游戏列表并复位连接状态
+    /// </summary>
+    void HandleGameListSessionChanged(CancellationTokenSource cancellation)
+    {
+        var sessionChanged = false;
+        lock (gameListSync)
+        {
+            if (ReferenceEquals(gameListCancellation, cancellation))
+            {
+                gameListProcessId = -1;
+                gameListSteamId = -1;
+                SteamApps.Clear();
+                sessionChanged = true;
+            }
+        }
+
+        if (sessionChanged)
+        {
+            IsConnectToSteam = false;
+            CurrentSteamUser = null;
+        }
+    }
+
+    /// <summary>
+    /// 收尾：释放闸门、复位加载标记并释放取消源
+    /// </summary>
+    void EndGameListRefresh(CancellationTokenSource cancellation, bool acquired)
+    {
+        if (acquired) gameListGate.Release();
+        lock (gameListSync)
+        {
+            if (ReferenceEquals(gameListCancellation, cancellation))
+            {
+                gameListCancellation = null;
+                IsLoadingGameList = false;
+            }
+        }
+
+        cancellation.Dispose();
     }
 
     async Task<bool> LoadGameListAsync(CancellationTokenSource cancellation)
@@ -688,34 +728,10 @@ public sealed partial class SteamConnectService
         long steamId = 0;
         try
         {
-            if (processId != 0)
-            {
-                await steamClientGate.WaitAsync(token).ConfigureAwait(false);
-                clientAcquired = true;
-                if (!IsDisposedClient) DisposeSteamClient();
-                attemptedInitialize = true;
-                if (swLocalService.Initialize())
-                {
-                    IsDisposedClient = false;
-                    var id = swLocalService.GetSteamId64();
-                    if (id > 0 && id != SteamIdConvert.UndefinedId)
-                        steamId = id;
-                }
+            (clientAcquired, attemptedInitialize, steamId) =
+                await AcquireNativeSteamSessionAsync(processId, token).ConfigureAwait(false);
 
-                if (steamId == 0 || (CurrentSteamUser is { } current && current.SteamId64 != steamId))
-                {
-                    CurrentSteamUser = null;
-                    IsConnectToSteam = false;
-                }
-            }
-
-            lock (gameListSync)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(gameListCancellation, cancellation)) throw new OperationCanceledException(token);
-                gameListProcessId = processId;
-                gameListSteamId = steamId;
-            }
+            RecordGameListSession(cancellation, token, processId, steamId);
 
             var modifications = stmService.GetAppInfoEdits();
             // Steam can start before it has an account session. Use the local cache in that case.
@@ -751,62 +767,123 @@ public sealed partial class SteamConnectService
                     token.ThrowIfCancellationRequested();
                     if (!ReferenceEquals(gameListCancellation, cancellation))
                         throw new OperationCanceledException(token);
-                    var games = (IReadOnlyList<SteamApp>?)owned ?? batch;
-                    if (games.Count == 0) return;
-                    if (replaceOldGames)
-                    {
-                        SteamApps.Edit(updater =>
-                        {
-                            updater.Clear();
-                            updater.AddOrUpdate(games);
-                        });
-                        replaceOldGames = false;
-                    }
-                    else
-                    {
-                        SteamApps.AddOrUpdate(games);
-                    }
+                    replaceOldGames = ReplaceOrAppendGames((IReadOnlyList<SteamApp>?)owned ?? batch, replaceOldGames);
                 }
             }, token).ConfigureAwait(false);
 
             CheckSession(force: true);
-            lock (gameListSync)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(gameListCancellation, cancellation)) throw new OperationCanceledException(token);
-                // An empty disk-cache read does not establish that the game library is empty.
-                // Only a live Steam session can replace the current list with zero owned games.
-                if (replaceOldGames && hasLiveSession) SteamApps.Clear();
-                InitializeDownloadGameList();
-                return !replaceOldGames || hasLiveSession;
-            }
+            return FinalizeGameList(cancellation, token, replaceOldGames, hasLiveSession);
         }
         finally
         {
-            if (clientAcquired)
+            ReleaseSteamClientGate(clientAcquired, attemptedInitialize);
+        }
+    }
+
+    /// <summary>
+    /// 取得原生 Steam 会话并读取当前登录的 SteamId
+    /// </summary>
+    /// <returns>是否已取得闸门、是否尝试过初始化客户端、以及读取到的 SteamId</returns>
+    async Task<(bool ClientAcquired, bool AttemptedInitialize, long SteamId)> AcquireNativeSteamSessionAsync(
+        int processId, CancellationToken token)
+    {
+        var clientAcquired = false;
+        var attemptedInitialize = false;
+        long steamId = 0;
+        if (processId != 0)
+        {
+            await steamClientGate.WaitAsync(token).ConfigureAwait(false);
+            clientAcquired = true;
+            if (!IsDisposedClient) DisposeSteamClient();
+            attemptedInitialize = true;
+            if (swLocalService.Initialize())
             {
-                try
-                {
-                    if (attemptedInitialize) DisposeSteamClient();
-                }
-                finally { steamClientGate.Release(); }
+                IsDisposedClient = false;
+                var id = swLocalService.GetSteamId64();
+                if (id > 0 && id != SteamIdConvert.UndefinedId)
+                    steamId = id;
             }
+
+            if (steamId == 0 || (CurrentSteamUser is { } current && current.SteamId64 != steamId))
+            {
+                CurrentSteamUser = null;
+                IsConnectToSteam = false;
+            }
+        }
+        return (clientAcquired, attemptedInitialize, steamId);
+    }
+
+    /// <summary>
+    /// 记录本次游戏列表对应的 Steam 进程与账号；会话已变化时按取消处理
+    /// </summary>
+    void RecordGameListSession(CancellationTokenSource cancellation, CancellationToken token, int processId, long steamId)
+    {
+        lock (gameListSync)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(gameListCancellation, cancellation)) throw new OperationCanceledException(token);
+            gameListProcessId = processId;
+            gameListSteamId = steamId;
+        }
+    }
+
+    /// <summary>
+    /// 首批发布时替换旧列表，之后追加；空批次不处理
+    /// </summary>
+    /// <returns>旧列表是否仍待替换</returns>
+    bool ReplaceOrAppendGames(IReadOnlyList<SteamApp> games, bool replaceOldGames)
+    {
+        if (games.Count == 0) return replaceOldGames;
+        if (replaceOldGames)
+        {
+            SteamApps.Edit(updater =>
+            {
+                updater.Clear();
+                updater.AddOrUpdate(games);
+            });
+            return false;
+        }
+
+        SteamApps.AddOrUpdate(games);
+        return replaceOldGames;
+    }
+
+    /// <summary>
+    /// 收尾：只有有效会话才能用空库存覆盖列表，并刷新下载列表
+    /// </summary>
+    bool FinalizeGameList(CancellationTokenSource cancellation, CancellationToken token, bool replaceOldGames, bool hasLiveSession)
+    {
+        lock (gameListSync)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(gameListCancellation, cancellation)) throw new OperationCanceledException(token);
+            // An empty disk-cache read does not establish that the game library is empty.
+            // Only a live Steam session can replace the current list with zero owned games.
+            if (replaceOldGames && hasLiveSession) SteamApps.Clear();
+            InitializeDownloadGameList();
+            return !replaceOldGames || hasLiveSession;
+        }
+    }
+
+    /// <summary>
+    /// 释放原生客户端闸门；尝试过初始化时先释放客户端
+    /// </summary>
+    void ReleaseSteamClientGate(bool clientAcquired, bool attemptedInitialize)
+    {
+        if (clientAcquired)
+        {
+            try
+            {
+                if (attemptedInitialize) DisposeSteamClient();
+            }
+            finally { steamClientGate.Release(); }
         }
     }
 
     public void RefreshSteamUsers(bool requireReadSuccess = false)
     {
         var generation = Volatile.Read(ref steamPathGeneration);
-        List<SteamUser> list;
-        if (requireReadSuccess)
-        {
-            if (!stmService.TryGetRememberUserList(out list))
-                throw new IOException("Unable to read Steam's saved account list.");
-        }
-        else
-        {
-            list = stmService.GetRememberUserList();
-        }
+        List<SteamUser> list = ReadRememberUserList(requireReadSuccess);
         lock (gameListSync)
         {
             if (generation != Volatile.Read(ref steamPathGeneration)) return;
@@ -815,57 +892,7 @@ public sealed partial class SteamConnectService
             SteamUsers.AddOrUpdate(list);
         }
 
-        #region 加载备注信息和 JumpList
-
-        var accountRemarks = Ioc.Get_Nullable<IPartialGameAccountSettings>()?.AccountRemarks;
-
-#if WINDOWS
-        List<(string title, string applicationPath, string iconResourcePath, string arguments, string description,
-            string customCategory)>? jumplistData = new();
-#endif
-        foreach (var user in SteamUsers.Items)
-        {
-            if (accountRemarks?.TryGetValue("Steam-" + user.SteamId64, out var remark) == true &&
-                !string.IsNullOrEmpty(remark))
-                user.Remark = remark;
-
-#if WINDOWS
-            {
-                var title = user.SteamNickName ?? user.SteamId64.ToString(CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(user.Remark))
-                {
-                    title = user.SteamNickName + "(" + user.Remark + ")";
-                }
-
-                var processPath = Environment.ProcessPath;
-                processPath.ThrowIsNull();
-                if (!string.IsNullOrEmpty(user.AccountName))
-                {
-                    jumplistData!.Add((title,
-                        applicationPath: processPath,
-                        iconResourcePath: processPath,
-                        arguments: $"-clt steam -account {user.AccountName}",
-                        description: AppResources.UserChange_BtnTootlip,
-                        customCategory: AppResources.UserFastChange));
-                }
-            }
-#endif
-        }
-
-#if WINDOWS
-        if (jumplistData.Any())
-        {
-            MainThread2.BeginInvokeOnMainThread(async () =>
-            {
-                var s = IJumpListService.Instance;
-                await s.AddJumpItemsAsync(jumplistData);
-            });
-        }
-#endif
-
-        SteamUsers.Refresh();
-
-        #endregion
+        ApplyRemarksAndJumpList();
 
         #region 通过 WebApi 加载头像图片用户信息
 
@@ -918,6 +945,82 @@ public sealed partial class SteamConnectService
         //    }
         //}
         //_SteamUsersSourceList.Refresh();
+
+        #endregion
+    }
+
+    /// <summary>
+    /// 读取 Steam 记住的账号列表；<paramref name="requireReadSuccess"/> 为 true 时读取失败直接抛异常
+    /// </summary>
+    List<SteamUser> ReadRememberUserList(bool requireReadSuccess)
+    {
+        List<SteamUser> list;
+        if (requireReadSuccess)
+        {
+            if (!stmService.TryGetRememberUserList(out list))
+                throw new IOException("Unable to read Steam's saved account list.");
+        }
+        else
+        {
+            list = stmService.GetRememberUserList();
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 加载账号备注并刷新 Windows JumpList
+    /// </summary>
+    void ApplyRemarksAndJumpList()
+    {
+        #region 加载备注信息和 JumpList
+
+        var accountRemarks = Ioc.Get_Nullable<IPartialGameAccountSettings>()?.AccountRemarks;
+
+#if WINDOWS
+        List<(string title, string applicationPath, string iconResourcePath, string arguments, string description,
+            string customCategory)>? jumplistData = new();
+#endif
+        foreach (var user in SteamUsers.Items)
+        {
+            if (accountRemarks?.TryGetValue("Steam-" + user.SteamId64, out var remark) == true &&
+                !string.IsNullOrEmpty(remark))
+                user.Remark = remark;
+
+#if WINDOWS
+            {
+                var title = user.SteamNickName ?? user.SteamId64.ToString(CultureInfo.InvariantCulture);
+                if (!string.IsNullOrEmpty(user.Remark))
+                {
+                    title = user.SteamNickName + "(" + user.Remark + ")";
+                }
+
+                var processPath = Environment.ProcessPath;
+                processPath.ThrowIsNull();
+                if (!string.IsNullOrEmpty(user.AccountName))
+                {
+                    jumplistData!.Add((title,
+                        applicationPath: processPath,
+                        iconResourcePath: processPath,
+                        arguments: $"-clt steam -account {user.AccountName}",
+                        description: AppResources.UserChange_BtnTootlip,
+                        customCategory: AppResources.UserFastChange));
+                }
+            }
+#endif
+        }
+
+#if WINDOWS
+        if (jumplistData.Any())
+        {
+            MainThread2.BeginInvokeOnMainThread(async () =>
+            {
+                var s = IJumpListService.Instance;
+                await s.AddJumpItemsAsync(jumplistData);
+            });
+        }
+#endif
+
+        SteamUsers.Refresh();
 
         #endregion
     }
