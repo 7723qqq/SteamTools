@@ -46,22 +46,6 @@ public interface IPCSubProcessService : IDisposable
 
     static string LogDirPath { get; private set; } = null!;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static bool TryGetProcessById(int pid, [NotNullWhen(true)] out Process? process)
-    {
-        try
-        {
-            process = Process.GetProcessById(pid);
-            return true;
-        }
-        catch
-        {
-            // 异常不记录日志
-            process = null;
-            return false;
-        }
-    }
-
     /// <summary>
     /// 子进程 IPC 程序启动通用函数
     /// </summary>
@@ -86,7 +70,7 @@ public interface IPCSubProcessService : IDisposable
             return (int)CommandExitCode.EmptyPipeName;
         if (!int.TryParse(args[1], out var pid))
             return (int)CommandExitCode.EmptyMainProcessId;
-        if (!TryGetProcessById(pid, out var mainProcess))
+        if (!IPCSubProcessServiceImpl.TryGetProcessById(pid, out var mainProcess))
             return (int)CommandExitCode.NotFoundMainProcessId;
 
 #if DEBUG
@@ -94,9 +78,12 @@ public interface IPCSubProcessService : IDisposable
         Console.WriteLine($"客户端正在校验服务端进程，{pid}");
 #endif
         // 验证要连接的服务端进程是否为自己的程序
-        var ckPid = IPCSubProcessServiceImpl.CheckBePid(mainProcess);
-        if (!ckPid)
+        if (!IPCSubProcessServiceImpl.CheckBePid(mainProcess, out var rejectReason))
+        {
+            // 拒绝必须可见：此处日志尚未初始化，写到标准错误并附带可行动的原因
+            Console.Error.WriteLine($"[IPC startup] 主进程校验失败，已拒绝连接：{rejectReason}");
             return (int)CommandExitCode.MainProcessIdIncorrect;
+        }
 
 #if LIB_CLIENT_IPC
         var nativeLibraryPath = Environment.GetEnvironmentVariable(EnvKey_NativeLibraryPath);

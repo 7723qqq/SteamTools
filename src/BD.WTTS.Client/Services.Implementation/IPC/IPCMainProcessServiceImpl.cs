@@ -1,10 +1,7 @@
 using dotnetCampus.Ipc.CompilerServices.GeneratedProxies;
 using dotnetCampus.Ipc.Context;
 using dotnetCampus.Ipc.Pipes;
-using dotnetCampus.Ipc.Utils.Logging;
 using Windows.Win32;
-using IPCLogLevel = dotnetCampus.Ipc.Utils.Logging.LogLevel;
-using MSEXLogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 // ReSharper disable once CheckNamespace
 namespace BD.WTTS.Services.Implementation;
@@ -26,32 +23,6 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
         logger = loggerFactory.CreateLogger<IPCMainProcessServiceImpl>();
     }
 
-    sealed class IpcLogger_ : IpcLogger
-    {
-        readonly ILogger logger;
-
-        public IpcLogger_(ILoggerFactory loggerFactory, string name) : base(name)
-        {
-            logger = loggerFactory.CreateLogger(name);
-        }
-
-        static MSEXLogLevel Convert(IPCLogLevel logLevel)
-        {
-            if (logLevel <= IPCLogLevel.Debug)
-                return MSEXLogLevel.Debug;
-            return (MSEXLogLevel)logLevel;
-        }
-
-        protected override void Log<TState>(
-            IPCLogLevel logLevel,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            logger.Log(Convert(logLevel), default, state, exception, formatter);
-        }
-    }
-
     readonly ConcurrentDictionary<string, Process> subProcesses = new();
     readonly ConcurrentDictionary<string, Func<IPCMainProcessService, ValueTask<Process?>>> startSubProcesses = new();
     readonly ConcurrentBag<string> isReconnected = new();
@@ -70,7 +41,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
             }
             catch
             {
-
+                // 进程句柄已失效时读取 HasExited 会抛异常，按未退出处理，由下面的结束与释放各自兜底
             }
             if (!hasExited)
             {
@@ -81,7 +52,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                 }
                 catch
                 {
-
+                    // 旧子进程可能已退出或无权结束，忽略后由新进程接管该模块
                 }
             }
             if (!ReferenceEquals(process1, process))
@@ -92,6 +63,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                 }
                 catch
                 {
+                    // 释放旧进程句柄失败不影响新进程登记，忽略
                 }
             }
             subProcesses[moduleName] = process;
@@ -424,6 +396,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                                         }
                                         catch (OperationCanceledException)
                                         {
+                                            // 等待超时属于预期，继续走下面的强制结束流程
                                         }
                                         if (!subProcess.HasExited)
                                         {
@@ -433,6 +406,7 @@ public sealed partial class IPCMainProcessServiceImpl : IPCMainProcessService
                                             }
                                             catch
                                             {
+                                                // 进程可能已退出或无权结束，忽略后仍会重新拉起该模块
                                             }
                                         }
                                     }
