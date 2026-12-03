@@ -1,0 +1,14 @@
+<Project>
+  <ItemGroup>
+    <!--
+      UX25：ASF 下载对话框与命令异常路径的行为测试需要直接引用 ASF 插件程序集
+      （ArchiSteamFarmExePathSettingsPageViewModel / ASFService 都在该程序集里，
+      而测试工程目前只引用了 BD.WTTS.Client、Accelerator、Authenticator、GameAccount）。
+      BD.WTTS.UnitTest.csproj 里还需要补一行导入才会生效：
+      <Import Project="CompileLinks.UX25.props" Condition="Exists('CompileLinks.UX25.props')" />
+      该文件不在 M25 的 scope 内，已用 TowerFinding 上报；在此之前 UX25 的测试只锁定
+      源码写法与 ReactiveUI 语义（见 UX25CommandExceptionTest / UX25SourceRegressionTest）。
+    -->
+    <ProjectReference Include="..\BD.WTTS.Client.Plugins.ArchiSteamFarmPlus\BD.WTTS.Client.Plugins.ArchiSteamFarmPlus.csproj" />
+  </ItemGroup>
+</Project>

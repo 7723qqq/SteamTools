@@ -89,23 +89,55 @@ public sealed partial class GameListPageViewModel : TabItemViewModel
             .Subscribe()
             .AddTo(this);
 
-        ShowHideAppCommand = ReactiveCommand.Create(() =>
-        {
-            IWindowManager.Instance.ShowTaskDialogAsync(new HideAppsPageViewModel(), Strings.GameList_HideGameManger,
-                pageContent: new HideAppsPage(), isOkButton: false);
-        });
-        RefreshAppCommand = ReactiveCommand.CreateFromTask(SteamConnectService.Current.RefreshGamesListAsync);
+        var showHideApp = ReactiveCommand.CreateFromTask(() => IWindowManager.Instance.ShowTaskDialogAsync(new HideAppsPageViewModel(), Strings.GameList_HideGameManger,
+            pageContent: new HideAppsPage(), isOkButton: false));
+        var refreshApp = ReactiveCommand.CreateFromTask(SteamConnectService.Current.RefreshGamesListAsync);
 
-        AddHideAppListCommand = ReactiveCommand.Create<SteamApp>(AddHideAppList);
-        AddAFKAppListCommand = ReactiveCommand.Create<SteamApp>(AddAFKAppList);
-        InstallOrStartAppCommand = ReactiveCommand.Create<SteamApp>(InstallOrStartApp);
-        EditAppInfoClickCommand = ReactiveCommand.Create<SteamApp>(EditAppInfoClick);
-        ManageCloudArchive_ClickCommand = ReactiveCommand.Create<SteamApp>(ManageCloudArchive_Click);
-        UnlockAchievement_ClickCommand = ReactiveCommand.Create<SteamApp>(UnlockAchievement_Click);
-        NavAppToSteamViewCommand = ReactiveCommand.Create<SteamApp>(NavAppToSteamView);
-        NavAppScreenshotToSteamViewCommand = ReactiveCommand.Create<SteamApp>(NavAppScreenshotToSteamView);
-        OpenFolderCommand = ReactiveCommand.Create<SteamApp>(OpenFolder);
-        OpenLinkUrlCommand = ReactiveCommand.Create<string>(async url => await Browser2.OpenAsync(url));
+        var addHideAppList = ReactiveCommand.Create<SteamApp>(AddHideAppList);
+        var addAFKAppList = ReactiveCommand.Create<SteamApp>(AddAFKAppList);
+        var installOrStartApp = ReactiveCommand.Create<SteamApp>(InstallOrStartApp);
+        var editAppInfoClick = ReactiveCommand.Create<SteamApp>(EditAppInfoClick);
+        var manageCloudArchive = ReactiveCommand.Create<SteamApp>(ManageCloudArchive_Click);
+        var unlockAchievement = ReactiveCommand.Create<SteamApp>(UnlockAchievement_Click);
+        var navAppToSteamView = ReactiveCommand.Create<SteamApp>(NavAppToSteamView);
+        var navAppScreenshotToSteamView = ReactiveCommand.Create<SteamApp>(NavAppScreenshotToSteamView);
+        var openFolder = ReactiveCommand.Create<SteamApp>(OpenFolder);
+        // Create<string>(async …) 会绑定到 Create<TParam>(Action<TParam>)，命令体是 async void：
+        // Browser2.OpenAsync 在 URL scheme 没有处理程序时同步抛出 Win32Exception，会直接逃逸终止进程。
+        var openLinkUrl = ReactiveCommand.CreateFromTask<string>(static async url => await Browser2.OpenAsync(url));
+
+        // 命令体抛出的异常不会自己冒泡：ReactiveCommand 在 ThrownExceptions 没有任何订阅者时，
+        // 会把异常交给 RxState.DefaultExceptionHandler，由它在主线程调度器上重新抛出并终止进程。
+        ObserveThrownExceptions(showHideApp);
+        ObserveThrownExceptions(refreshApp);
+        ObserveThrownExceptions(addHideAppList);
+        ObserveThrownExceptions(addAFKAppList);
+        ObserveThrownExceptions(installOrStartApp);
+        ObserveThrownExceptions(editAppInfoClick);
+        ObserveThrownExceptions(manageCloudArchive);
+        ObserveThrownExceptions(unlockAchievement);
+        ObserveThrownExceptions(navAppToSteamView);
+        ObserveThrownExceptions(navAppScreenshotToSteamView);
+        ObserveThrownExceptions(openFolder);
+        ObserveThrownExceptions(openLinkUrl);
+
+        ShowHideAppCommand = showHideApp;
+        RefreshAppCommand = refreshApp;
+        AddHideAppListCommand = addHideAppList;
+        AddAFKAppListCommand = addAFKAppList;
+        InstallOrStartAppCommand = installOrStartApp;
+        EditAppInfoClickCommand = editAppInfoClick;
+        ManageCloudArchive_ClickCommand = manageCloudArchive;
+        UnlockAchievement_ClickCommand = unlockAchievement;
+        NavAppToSteamViewCommand = navAppToSteamView;
+        NavAppScreenshotToSteamViewCommand = navAppScreenshotToSteamView;
+        OpenFolderCommand = openFolder;
+        OpenLinkUrlCommand = openLinkUrl;
+
+        void ObserveThrownExceptions(IHandleObservableErrors command)
+            => command.ThrownExceptions
+                .Subscribe(static ex => ex.LogAndShowT(nameof(GameListPageViewModel)))
+                .AddTo(this);
     }
 
     public override void Activation()

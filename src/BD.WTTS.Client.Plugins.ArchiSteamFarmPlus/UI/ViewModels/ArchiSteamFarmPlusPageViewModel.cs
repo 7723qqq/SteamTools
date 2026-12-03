@@ -6,15 +6,29 @@ public sealed partial class ArchiSteamFarmPlusPageViewModel
 {
     public ArchiSteamFarmPlusPageViewModel()
     {
-        SelectASFExePath = ReactiveCommand.CreateFromTask(ASFService.Current.SelectASFProgramLocationAsync);
+        var selectASFExePath = ReactiveCommand.CreateFromTask(ASFService.Current.SelectASFProgramLocationAsync);
 
-        OpenWebUIConsole = ReactiveCommand.Create(() => ASFService.Current.OpenBrowser(null));
+        var openWebUIConsole = ReactiveCommand.Create(() => ASFService.Current.OpenBrowser(null));
 
-        OpenASFBrowser = ReactiveCommand.Create<string>(ASFService.Current.OpenBrowser);
+        var openASFBrowser = ReactiveCommand.Create<string>(ASFService.Current.OpenBrowser);
 
         var runOrStop = ReactiveCommand.CreateFromTask(() => RunASFActionAsync(ASFService.Current.ToggleASFAsync));
+
+        // 命令体抛出的异常不会自己冒泡：ReactiveCommand 在 ThrownExceptions 没有任何订阅者时，
+        // 会把异常交给 RxState.DefaultExceptionHandler，由它在主线程调度器上重新抛出并终止进程。
+        ObserveThrownExceptions(selectASFExePath);
+        ObserveThrownExceptions(openWebUIConsole);
+        ObserveThrownExceptions(openASFBrowser);
+        ObserveThrownExceptions(runOrStop);
+
         CompositeDisposable.Add(runOrStop);
+        SelectASFExePath = selectASFExePath;
+        OpenWebUIConsole = openWebUIConsole;
+        OpenASFBrowser = openASFBrowser;
         RunOrStop = runOrStop;
+
+        void ObserveThrownExceptions(IHandleObservableErrors command)
+            => CompositeDisposable.Add(command.ThrownExceptions.Subscribe(static ex => ex.LogAndShowT(nameof(ArchiSteamFarmPlusPageViewModel))));
     }
 
     public override async void Activation()

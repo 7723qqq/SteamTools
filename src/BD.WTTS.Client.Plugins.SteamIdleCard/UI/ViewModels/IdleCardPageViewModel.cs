@@ -60,18 +60,43 @@ public sealed partial class IdleCardPageViewModel
             }
         };
 
-        this.PriorityRunIdle = ReactiveCommand.CreateFromTask<IdleApp>(PriorityRunIdleGame);
-        this.ToggleBlacklistIdle = ReactiveCommand.CreateFromTask<IdleApp>(ToggleBlacklistIdleGame);
-        this.IdleRunStartOrStop = ReactiveCommand.CreateFromTask(IdleRunStartOrStop_Click);
-        this.IdleManualRunNext = ReactiveCommand.CreateFromTask(ManualRunNext);
-        this.LoginSteamCommand = ReactiveCommand.CreateFromTask(LoginOrLogoutAsync);
+        var priorityRunIdle = ReactiveCommand.CreateFromTask<IdleApp>(PriorityRunIdleGame);
+        var toggleBlacklistIdle = ReactiveCommand.CreateFromTask<IdleApp>(ToggleBlacklistIdleGame);
+        var idleRunStartOrStop = ReactiveCommand.CreateFromTask(IdleRunStartOrStop_Click);
+        var idleManualRunNext = ReactiveCommand.CreateFromTask(ManualRunNext);
+        var loginSteam = ReactiveCommand.CreateFromTask(LoginOrLogoutAsync);
 
-        NavAppToSteamViewCommand = ReactiveCommand.Create<uint>((appid) =>
+        var navAppToSteamView = ReactiveCommand.Create<uint>((appid) =>
         {
             var url = string.Format(SteamApiUrls.STEAM_NAVGAME_URL, appid);
             Process2.Start(url, useShellExecute: true);
         });
-        OpenLinkUrlCommand = ReactiveCommand.Create<string>(async url => await Browser2.OpenAsync(url));
+        // Create<string>(async …) 会绑定到 Create<TParam>(Action<TParam>)，命令体是 async void：
+        // Browser2.OpenAsync 在 URL scheme 没有处理程序时同步抛出 Win32Exception，会直接逃逸终止进程。
+        var openLinkUrl = ReactiveCommand.CreateFromTask<string>(static async url => await Browser2.OpenAsync(url));
+
+        // 命令体抛出的异常不会自己冒泡：ReactiveCommand 在 ThrownExceptions 没有任何订阅者时，
+        // 会把异常交给 RxState.DefaultExceptionHandler，由它在主线程调度器上重新抛出并终止进程。
+        ObserveThrownExceptions(priorityRunIdle);
+        ObserveThrownExceptions(toggleBlacklistIdle);
+        ObserveThrownExceptions(idleRunStartOrStop);
+        ObserveThrownExceptions(idleManualRunNext);
+        ObserveThrownExceptions(loginSteam);
+        ObserveThrownExceptions(navAppToSteamView);
+        ObserveThrownExceptions(openLinkUrl);
+
+        this.PriorityRunIdle = priorityRunIdle;
+        this.ToggleBlacklistIdle = toggleBlacklistIdle;
+        this.IdleRunStartOrStop = idleRunStartOrStop;
+        this.IdleManualRunNext = idleManualRunNext;
+        this.LoginSteamCommand = loginSteam;
+        NavAppToSteamViewCommand = navAppToSteamView;
+        OpenLinkUrlCommand = openLinkUrl;
+
+        void ObserveThrownExceptions(IHandleObservableErrors command)
+            => command.ThrownExceptions
+                .Subscribe(static ex => ex.LogAndShowT(nameof(IdleCardPageViewModel)))
+                .AddTo(this);
     }
 
     public override void Activation()
