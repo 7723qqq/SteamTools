@@ -1,6 +1,4 @@
 #if WTTS_NATIVE_AOT && (WINDOWS || MACCATALYST || MACOS || LINUX) && !(IOS || ANDROID)
-using static BD.WTTS.AssemblyInfo;
-
 namespace BD.WTTS.Plugins;
 
 partial class PluginsCore
@@ -15,32 +13,6 @@ partial class PluginsCore
     {
         builtInPlugins = plugins;
     }
-
-    static int OrderPlugin(IPlugin plugin) => plugin.UniqueEnglishName switch
-    {
-        Accelerator => 25,
-        GameAccount => 35,
-        GameList => 45,
-        Authenticator => 55,
-        ArchiSteamFarmPlus => 65,
-        SteamIdleCard => 75,
-        GameTools => 85,
-        _ => ushort.MaxValue,
-    };
-
-    static readonly IComparer<PluginResult<IPlugin>> builtInPluginComparer =
-        Comparer<PluginResult<IPlugin>>.Create(static (left, right) =>
-        {
-            if (ReferenceEquals(left, right)) return 0;
-            if (left is null) return -1;
-            if (right is null) return 1;
-            var result = left.IsDisable.CompareTo(right.IsDisable);
-            if (result != 0) return result;
-            result = right.Data.IsOfficial.CompareTo(left.Data.IsOfficial);
-            if (result != 0) return result;
-            result = OrderPlugin(left.Data).CompareTo(OrderPlugin(right.Data));
-            return result != 0 ? result : Comparer<string>.Default.Compare(left.Data.UniqueEnglishName, right.Data.UniqueEnglishName);
-        });
 
     internal static SortedSet<PluginResult<IPlugin>>? InitPlugins(
         HashSet<string>? disablePluginNames = null,
@@ -80,7 +52,8 @@ partial class PluginsCore
                 if (disabled)
                     plugin = new DisablePlugin(plugin, hasValue, error);
 
-                results ??= new(builtInPluginComparer);
+                // 与 JIT 路径共用同一份排序比较器，两条路径的插件顺序不会漂移
+                results ??= new(pluginComparer);
                 results.Add(new(disabled, plugin));
             }
             catch (Exception ex)
