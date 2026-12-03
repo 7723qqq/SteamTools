@@ -156,7 +156,7 @@ public sealed class QUAL34EmbeddedPowerShellSourceTest
                 "没有区分「上游产品文件探测失败」与「目标文件不存在」");
         });
 
-        var probeIndex = source.IndexOf("ProbeWindowsPowerShellProductFile();", StringComparison.Ordinal);
+        var probeIndex = source.IndexOf("EnsureCatalogApiAvailable();", source.IndexOf("catch (FileNotFoundException ex)", StringComparison.Ordinal), StringComparison.Ordinal);
         var retryIndex = probeIndex < 0
             ? -1
             : source.IndexOf("return InvokeGetSignature(filePath);", probeIndex, StringComparison.Ordinal);
@@ -228,12 +228,14 @@ public sealed class QUAL34EmbeddedPowerShellSourceTest
     static bool ThrowInsideFilter() => throw new ArgumentNullException("模拟 Path.Combine(null, …)");
 
     /// <summary>
-    /// 第 2 轮 P2-1：谓词必须先判空目录、绝不在过滤器里调用 <c>Path.Combine(null, …)</c>；
-    /// 目录为空时退化为按产品文件相对路径做后缀匹配，保证补偿仍然生效。
+    /// 第 3 轮 P2-1：谓词必须先判空、绝不在过滤器里调用 <c>Path.Combine(null, …)</c>；
+    /// 目录不可得（single-file / NativeAOT，今天不可达）时不能靠后缀匹配兜底——那个宿主下上游
+    /// <c>Utils.DefaultPowerShellAppBase</c> 同样为 null，会在探测行先抛 <c>ArgumentNullException</c>，
+    /// 过滤器根本不会被求值。必须由 <c>GetSignature</c> 在调用上游之前预置 <c>Signature.CatalogApiAvailable</c>。
     /// 目录可用时仍是完整路径相等（今天可达的行为一字不变）。
     /// </summary>
     [Test]
-    public void ProductFileProbePredicateNeverThrowsAndKeepsTheCompensation()
+    public void ProductFileProbeFilterNeverThrowsAndCatalogApiIsPreSeededWhenTheDirectoryIsUnavailable()
     {
         var source = ReadSource(MsixHelper);
 
@@ -241,14 +243,20 @@ public sealed class QUAL34EmbeddedPowerShellSourceTest
         {
             Assert.That(source, Does.Contain("static bool IsOfficialProductFileProbe(FileNotFoundException ex, string? assemblyDirectory)"),
                 "谓词没有把程序集目录作为参数");
-            Assert.That(source, Does.Contain("catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex, SmaAssemblyDirectory))"),
+            Assert.That(source, Does.Contain("catch (FileNotFoundException ex) when (IsOfficialProductFileProbe(ex, assemblyDirectory))"),
                 "过滤器没有传程序集目录");
             Assert.That(source, Does.Contain("string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location)"),
                 "取目录时没有先判空 Location");
-            Assert.That(source, Does.Contain("path.EndsWith(ProductFileRelativePath, StringComparison.OrdinalIgnoreCase)"),
-                "目录为空时没有退化为后缀匹配");
+            Assert.That(source, Does.Not.Contain("EndsWith(ProductFileRelativePath"),
+                "后缀匹配在真实 single-file / NativeAOT 宿主下不可达，不得作为兜底");
             Assert.That(source, Does.Not.Contain("OfficialProductFilePath"),
                 "仍在过滤器里求值会在空目录时抛异常的 Path.Combine 表达式");
+            Assert.That(source, Does.Contain("var assemblyDirectory = SmaAssemblyDirectory;"),
+                "GetSignature 没有取一次程序集目录");
+            Assert.That(source, Does.Contain("if (assemblyDirectory is null)"),
+                "目录不可得时没有走预置分支");
+            Assert.That(source, Does.Contain("if (s_catalogApiAvailable.GetValue(null) is not null)"),
+                "预置没有「已算过则不重复探测」的守卫");
             Assert.That(source, Does.Contain("single-file"),
                 "注释里没有写明 single-file / NativeAOT 宿主");
             Assert.That(source, Does.Contain("NativeAOT"),
@@ -264,5 +272,15 @@ public sealed class QUAL34EmbeddedPowerShellSourceTest
             : source.IndexOf("Path.Combine(assemblyDirectory, ProductFileRelativePath)", emptyGuardIndex, StringComparison.Ordinal);
         Assert.That(emptyGuardIndex, Is.GreaterThan(predicateIndex), "谓词没有先判空目录");
         Assert.That(combineIndex, Is.GreaterThan(emptyGuardIndex), "Path.Combine 没有放在判空之后");
+
+        var getSignatureIndex = source.IndexOf("internal static Signature? GetSignature(string filePath)", StringComparison.Ordinal);
+        var preSeedIndex = getSignatureIndex < 0
+            ? -1
+            : source.IndexOf("EnsureCatalogApiAvailable();", getSignatureIndex, StringComparison.Ordinal);
+        var firstInvokeIndex = getSignatureIndex < 0
+            ? -1
+            : source.IndexOf("return InvokeGetSignature(filePath);", getSignatureIndex, StringComparison.Ordinal);
+        Assert.That(preSeedIndex, Is.GreaterThan(getSignatureIndex), "目录不可得时没有预置 CatalogApiAvailable");
+        Assert.That(firstInvokeIndex, Is.GreaterThan(preSeedIndex), "预置必须发生在调用上游之前");
     }
 }
