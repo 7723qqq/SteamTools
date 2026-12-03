@@ -74,9 +74,32 @@ public sealed partial class AuthenticatorHomePageViewModel
             .Filter(textFilter)
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .SortAndBind(out _Auths, SortExpressionComparer<AuthenticatorItemModel>.Ascending(x => x.AuthData.Index).ThenBy(x => x.AuthName).ThenBy(x => x.AuthData.Id))
-            .Subscribe()
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(NoResultText)))
+            .AddTo(this);
+
+        // 搜索词变化会重新过滤，但过滤结果可能与之前相同，此时管道不一定产生变化，空态文案仍要刷新
+        this.ObserveValue(nameof(SearchText), static x => x.SearchText)
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(NoResultText)))
             .AddTo(this);
     }
+
+    /// <summary>
+    /// 搜索无结果时的空态文案。
+    /// </summary>
+    /// <remarks>
+    /// 现有 Strings 资源里没有「无搜索结果」条目，而本任务不允许新增 Strings.resx 条目，
+    /// 这里先硬编码中文，待资源条目补齐后替换为 <c>Strings.LocalAuth_NoSearchResult</c>。
+    /// </remarks>
+    internal const string NoSearchResultText = "无搜索结果";
+
+    /// <summary>
+    /// 空态文案。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Auths"/> 是搜索过滤后的集合，原先无论保险库为空还是搜索无匹配都显示「没有令牌」。
+    /// 只有在 <see cref="Auths"/> 为空时才会被读取，所以只需按有没有搜索词区分。
+    /// </remarks>
+    public string NoResultText => string.IsNullOrEmpty(SearchText) ? Strings.LocalAuth_NoAuthTip : NoSearchResultText;
 
     /// <summary>
     /// Every stored token, including the ones the search filter currently hides.
@@ -348,11 +371,42 @@ public sealed partial class AuthenticatorHomePageViewModel
         _currentAnswer = answer;
     }
 
+    /// <summary>
+    /// 云端副本删除失败时实际会发生的事：只删除本地令牌，云端副本仍然保留。
+    /// </summary>
+    /// <remarks>
+    /// 云同步入口在 <c>AuthenticatorHomePage.axaml</c> 里整段被注释掉，用户没有删除云端副本的入口，
+    /// 所以这段说明必须同时出现在确认框与失败提示里。现有 Strings 资源没有对应条目，
+    /// 而本任务不允许新增 Strings.resx 条目，这里先硬编码中文，待资源条目补齐后替换。
+    /// </remarks>
+    internal const string LocalOnlyDeleteTip = "只会删除本地令牌，云端副本仍然保留";
+
+    /// <summary>
+    /// 删除令牌的确认文案。
+    /// </summary>
+    internal static string GetDeleteConfirmContent() =>
+        $"{Strings.LocalAuth_DeleteAuthTip2}{Environment.NewLine}{Environment.NewLine}若云端副本删除失败，{LocalOnlyDeleteTip}。";
+
+    /// <summary>
+    /// 云端副本删除失败时的提示。
+    /// </summary>
+    internal static string GetCloudDeleteFailedMessage() =>
+        $"{Strings.Error_DelCloudData}，{LocalOnlyDeleteTip}。";
+
+    /// <summary>
+    /// 本地删除完成后是否提示「本地令牌数据删除成功」。
+    /// </summary>
+    /// <remarks>
+    /// 云端副本没删掉时不能再提示本地删除成功，否则用户会以为令牌已经彻底销毁。
+    /// </remarks>
+    internal static bool ShouldShowLocalDeleteSuccess(bool hasCloudCopy, bool cloudCopyDeleted) =>
+        !hasCloudCopy || cloudCopyDeleted;
+
     public async Task DeleteAuthAsync(object sender)
     {
         if (sender is not AuthenticatorItemModel authenticatorItemModel) return;
         var messageViewmodel =
-            new MessageBoxWindowViewModel { Content = Strings.LocalAuth_DeleteAuthTip2 };
+            new MessageBoxWindowViewModel { Content = GetDeleteConfirmContent() };
         if (await IWindowManager.Instance.ShowTaskDialogAsync(messageViewmodel, AppResources.Title_DeleteAuth, isDialog: false,
                 isCancelButton: true))
         {
@@ -360,34 +414,48 @@ public sealed partial class AuthenticatorHomePageViewModel
             try
             {
                 if (Disposed) return;
-                if (authenticatorItemModel.AuthData.ServerId != null)
+                var hasCloudCopy = authenticatorItemModel.AuthData.ServerId != null;
+                var cloudCopyDeleted = false;
+                if (hasCloudCopy)
                 {
                     if (string.IsNullOrEmpty(_currentAnswer))
                     {
                         _currentAnswer = await AuthenticatorHelper.VerifyIndependentPassword();
                         if (string.IsNullOrEmpty(_currentAnswer)) return;
                     }
-                    var response = await IMicroServiceClient.Instance.AuthenticatorClient.SyncAuthenticatorsToCloud(new()
+                    try
                     {
-                        Difference = new[]
+                        var response = await IMicroServiceClient.Instance.AuthenticatorClient.SyncAuthenticatorsToCloud(new()
                         {
-                        new UserAuthenticatorPushItem()
-                        {
-                            Id = authenticatorItemModel.AuthData.ServerId, IsDeleted = true,
-                        },
-                    },
-                        Answer = _currentAnswer,
-                    });
-                    response.Content.ThrowIsNull();
-                    if (response.IsSuccess && response.Content.Result)
+                            Difference = new[]
+                            {
+                                new UserAuthenticatorPushItem()
+                                {
+                                    Id = authenticatorItemModel.AuthData.ServerId, IsDeleted = true,
+                                },
+                            },
+                            Answer = _currentAnswer,
+                        });
+                        // 响应内容为空同样按失败处理，不能解引用
+                        cloudCopyDeleted = response.IsSuccess && response.Content?.Result == true;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 云端请求失败不能中断本地删除，也不能让异常从绑定到命令的方法里逃逸
+                        Log.Error(nameof(AuthenticatorHomePageViewModel), ex, "Could not delete the cloud copy of the token.");
+                    }
+
+                    if (cloudCopyDeleted)
                         Toast.Show(ToastIcon.Success, AppResources.Success_DelCloudData);
-                    else
-                        Toast.Show(ToastIcon.Warning, AppResources.Error_DelCloudData);
                 }
+
                 await AuthenticatorHelper.DeleteAuth(authenticatorItemModel.AuthData);
                 AuthSource.Remove(authenticatorItemModel);
                 UpdateTrayMenu();
-                Toast.Show(ToastIcon.Success, AppResources.Success_LocalAuthDelSuccessful);
+                if (ShouldShowLocalDeleteSuccess(hasCloudCopy, cloudCopyDeleted))
+                    Toast.Show(ToastIcon.Success, AppResources.Success_LocalAuthDelSuccessful);
+                else
+                    Toast.Show(ToastIcon.Warning, GetCloudDeleteFailedMessage());
             }
             finally { reorderLock.Release(); }
         }
@@ -439,15 +507,31 @@ public sealed partial class AuthenticatorHomePageViewModel
     {
         if (sender is not AuthenticatorItemModel authenticatorItemModel) return;
 
-        if (authenticatorItemModel.AuthData.Value is SteamAuthenticator steamAuthenticator)
+        if (authenticatorItemModel.AuthData.Value is not SteamAuthenticator steamAuthenticator)
         {
-            if (string.IsNullOrEmpty(steamAuthenticator.SteamData)) return;
+            Toast.Show(ToastIcon.Warning, AppResources.Auth_OnlyMafileFormat);
+            return;
+        }
 
+        // 缺少 SDA 数据或密钥时导不出 maFile，原先静默返回
+        if (string.IsNullOrEmpty(steamAuthenticator.SteamData) || steamAuthenticator.SecretKey == null)
+        {
+            Toast.Show(ToastIcon.Warning, AppResources.Auth_OnlyMafileFormat);
+            return;
+        }
+
+        // maFile 不加密且包含共享密钥与身份密钥，导出前必须由用户确认
+        if (!await IWindowManager.Instance.ShowTaskDialogAsync(
+                new MessageBoxWindowViewModel { Content = Strings.Auth_VaultUnprotectedExport },
+                AppResources.ExportAuth, isCancelButton: true))
+            return;
+
+        try
+        {
             var steamdata = SJsonSerializer.Deserialize(steamAuthenticator.SteamData,
                 ImportFileModelJsonContext.Default.SdaFileModel);
 
             steamdata.ThrowIsNull();
-            if (steamAuthenticator.SecretKey == null) return;
             var sdafilemodel = new SdaFileModel
             {
                 DeviceId = steamAuthenticator.DeviceId ?? string.Empty,
@@ -469,25 +553,27 @@ public sealed partial class AuthenticatorHomePageViewModel
 
             //...导出至文件目录
 
-            if (CommonEssentials.IsSupportedSaveFileDialog)
+            if (!CommonEssentials.IsSupportedSaveFileDialog)
+                return;
+
+            AvaloniaFilePickerFileTypeFilter fileTypes = new AvaloniaFilePickerFileTypeFilter.Item[] {
+                new("maFile Files") {
+                    Patterns = new[] { $"*{FileEx.maFile}", },
+                    //MimeTypes
+                    //AppleUniformTypeIdentifiers = 
+                },
+            };
+            var exportFile = await FilePicker2.SaveAsync(new PickOptions
             {
-                AvaloniaFilePickerFileTypeFilter fileTypes = new AvaloniaFilePickerFileTypeFilter.Item[] {
-                    new("maFile Files") {
-                        Patterns = new[] { $"*{FileEx.maFile}", },
-                        //MimeTypes
-                        //AppleUniformTypeIdentifiers = 
-                    },
-                };
-                var exportFile = await FilePicker2.SaveAsync(new PickOptions
-                {
-                    FileTypes = fileTypes,
-                    InitialFileName = $"{steamAuthenticator.AccountName}{FileEx.maFile}",
-                    PickerTitle = "Watt Toolkit",
-                });
-                if (exportFile == null) return;
+                FileTypes = fileTypes,
+                InitialFileName = $"{steamAuthenticator.AccountName}{FileEx.maFile}",
+                PickerTitle = "Watt Toolkit",
+            });
+            if (exportFile == null) return;
 
-                var filestream = exportFile.OpenWrite();
-
+            // 写入失败时流必须释放，否则文件会一直被占用
+            using (var filestream = exportFile.OpenWrite())
+            {
                 if (filestream.CanSeek && filestream.Position != 0) filestream.Position = 0;
 
                 var data = Encoding.UTF8.GetBytes(jsonString);
@@ -495,14 +581,15 @@ public sealed partial class AuthenticatorHomePageViewModel
                 await filestream.WriteAsync(data);
 
                 await filestream.FlushAsync();
-                await filestream.DisposeAsync();
-
-                Toast.Show(ToastIcon.Success, Strings.ExportedToPath_.Format(exportFile.ToString()));
             }
+
+            Toast.Show(ToastIcon.Success, Strings.ExportedToPath_.Format(exportFile.ToString()));
         }
-        else
+        catch (Exception ex)
         {
-            Toast.Show(ToastIcon.Warning, AppResources.Auth_OnlyMafileFormat);
+            // 导出失败不能让异常从绑定到命令的方法里逃逸；日志只记异常，不记令牌内容
+            Log.Error(nameof(AuthenticatorHomePageViewModel), ex, "Could not export the token as a maFile.");
+            Toast.Show(ToastIcon.Error, Strings.L10nGames_ExportFailed);
         }
     }
 

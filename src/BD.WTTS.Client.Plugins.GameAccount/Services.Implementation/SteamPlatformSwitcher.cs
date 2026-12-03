@@ -129,8 +129,12 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
 
     public async ValueTask<bool> SwapToAccount(IAccount? account, PlatformAccount platform)
     {
+        // 已有切换在进行时不能静默返回，否则用户点了「切换账号」却什么提示都没有
         if (Interlocked.CompareExchange(ref switching, 1, 0) != 0)
+        {
+            Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
             return false;
+        }
 
         try
         {
@@ -160,12 +164,44 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
             return cached.HasValue && ReferenceEquals(cached.Value, target.SteamUser);
         }
 
-        if (fromTray && !CanSwitchTrayAccount())
-            return false;
+        if (fromTray)
+        {
+            // 托盘行来自缓存的账号列表，切换前必须确认它仍然有效；原先静默返回 false，用户点了托盘账号却毫无反馈
+            if (target!.SteamUser.SteamId64 == GetConfirmedAccountId(steam))
+            {
+                Toast.Show(ToastIcon.Info, Strings.Info_AlreadyTheCurrentAccount);
+                return false;
+            }
 
-        await KillPlatformProcess(platform);
-        if (!string.Equals(path, platform.ExePath, StringComparison.Ordinal) || (fromTray && !CanSwitchTrayAccount()))
+            if (!CanSwitchTrayAccount())
+            {
+                Toast.Show(ToastIcon.Error, Strings.Error_SteamGetUserInfo);
+                return false;
+            }
+        }
+
+        // 结束 Steam 进程失败时不能继续：运行中的 Steam 退出时会把旧的登录状态写回 loginusers.vdf，
+        // 继续写 vdf / 启动 Steam 并返回 true 会让界面弹「已经切换到账号 X」而实际没切过去。
+        // KillPlatformProcess 只在真正结束失败（Kill/WaitForExit 抛异常、IPC 失败）时返回 false，
+        // Steam 本来没在运行时返回 true；与 Basic 侧既有的 if (!killResult) return false; 对齐。
+        if (!await KillPlatformProcess(platform))
+        {
+            Toast.Show(ToastIcon.Error, Strings.Error_EndProcessFailed_.Format(platform.FullName));
             return false;
+        }
+
+        if (!string.Equals(path, platform.ExePath, StringComparison.Ordinal))
+        {
+            // 结束进程期间 Steam 路径被改动，继续切换会写到错误的 Steam 目录
+            Toast.Show(ToastIcon.Error, Strings.Error_PathFailedUnableSwitchAccount_.Format(platform.FullName));
+            return false;
+        }
+
+        if (fromTray && !CanSwitchTrayAccount())
+        {
+            Toast.Show(ToastIcon.Error, Strings.Error_SteamGetUserInfo);
+            return false;
+        }
 
         var users = fromTray
             ? steam.SteamUsers.Items.ToArray()
@@ -245,8 +281,12 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
 
     public async ValueTask NewUserLogin(PlatformAccount platform)
     {
+        // 与 SwapToAccount 共用并发保护，被占用时同样要给出提示
         if (Interlocked.CompareExchange(ref switching, 1, 0) != 0)
+        {
+            Toast.Show(ToastIcon.Warning, Strings.GameList_LoaingTips);
             return;
+        }
 
         try
         {
@@ -290,38 +330,37 @@ public sealed class SteamPlatformSwitcher : IPlatformSwitcher
         return false;
     }
 
+    /// <summary>
+    /// 删除账号的确认判定。
+    /// </summary>
+    /// <remarks>
+    /// 删除账号不可逆，只有用户在唯一的一次确认里点了「确定」才允许执行：
+    /// 「取消」不删除任何东西，确认期间 Steam 路径被改动也不删除，两种情况都不会弹删除成功提示。
+    /// </remarks>
+    internal static bool ShouldDeleteAccount(MessageBox.Result confirmResult, string? pathBeforeConfirm, string? pathAfterConfirm) =>
+        confirmResult == MessageBox.Result.OK &&
+        string.Equals(pathBeforeConfirm, pathAfterConfirm, StringComparison.Ordinal);
+
     public async Task<bool> DeleteAccountInfo(IAccount account, PlatformAccount platform)
     {
-        if (account is SteamAccount steamAccount)
-        {
-            var path = platform.ExePath;
-            var result =
-                await MessageBox.ShowAsync(Strings.UserChange_DeleteUserTip, button: MessageBox.Button.OKCancel);
-            if (result == MessageBox.Result.OK)
-            {
-                result = await MessageBox.ShowAsync(Strings.UserChange_DeleteUserDataTip,
-                    button: MessageBox.Button.OKCancel);
-                if (!string.Equals(path, platform.ExePath, StringComparison.Ordinal))
-                    return false;
+        if (account is not SteamAccount steamAccount)
+            return false;
 
-                if (result == MessageBox.Result.OK)
-                {
-                    steamService.DeleteLocalUserData(steamAccount.SteamUser, true);
-                }
-                else
-                {
-                    steamService.DeleteLocalUserData(steamAccount.SteamUser, false);
-                }
+        var path = platform.ExePath;
+        // 与 Basic 平台一致只确认一次；原先的第二个确认框（是否同时删除本地 Steam 缓存数据）
+        // 点「取消」仍然会删除账号，这里不再询问，也不再删除缓存数据
+        var result = await MessageBox.ShowAsync(Strings.UserChange_DeleteUserTip, button: MessageBox.Button.OKCancel);
+        if (!ShouldDeleteAccount(result, path, platform.ExePath))
+            return false;
 
-                platform.Accounts?.Remove(account);
-                var id = steamAccount.SteamUser.SteamId64;
-                if (steamService.GetRememberUserList()?.Any(user => user.SteamId64 == id) != true
-                    && string.Equals(path, platform.ExePath, StringComparison.Ordinal))
-                    SteamConnectService.Current.SteamUsers.RemoveKey(id);
-                return true;
-            }
-        }
+        // 只移除 loginusers.vdf 里的账号记录，保留 userdata/<id32>（游戏配置与创意工坊文件）
+        steamService.DeleteLocalUserData(steamAccount.SteamUser, false);
 
-        return false;
+        platform.Accounts?.Remove(account);
+        var id = steamAccount.SteamUser.SteamId64;
+        if (steamService.GetRememberUserList()?.Any(user => user.SteamId64 == id) != true
+            && string.Equals(path, platform.ExePath, StringComparison.Ordinal))
+            SteamConnectService.Current.SteamUsers.RemoveKey(id);
+        return true;
     }
 }

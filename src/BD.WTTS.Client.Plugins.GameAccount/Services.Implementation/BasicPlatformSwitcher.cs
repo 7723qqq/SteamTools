@@ -21,7 +21,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         if (!allIds.TryGetValue(accId, out var accName) ||
             !AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, accName, out var localCachePath))
         {
-            Toast.Show(ToastIcon.Error, "No data in platform: " + platform.FullName);
+            Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
         }
 
@@ -29,13 +29,13 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
         if (platform.LoginFiles == null)
         {
-            Toast.Show(ToastIcon.Error, "No data in platform: " + platform.FullName);
+            Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
         }
 
         if (string.IsNullOrEmpty(platform.UniqueIdPath))
         {
-            Toast.Show(ToastIcon.Error, "No data in platform: " + platform.FullName);
+            Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
         }
 
@@ -109,6 +109,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
     {
         //LoadAccountIds();
 
+        // 结束进程失败时 KillPlatformProcess 已经给出提示，这里只需中止，不能再继续切换并报告成功
         var killResult = await KillPlatformProcess(platform);
         if (!killResult)
             return false;
@@ -146,7 +147,8 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         }
 
         //if (BasicSettings.AutoStart)
-        RunPlatformProcess(platform, false);
+        // 启动失败时 RunPlatformProcess 已经给出提示，不能再返回 true 让界面弹「切换成功」
+        var runResult = RunPlatformProcess(platform, false);
 
         //if (accName != "" && BasicSettings.AutoStart && AppSettings.MinimizeOnSwitch) _ = AppData.InvokeVoidAsync("hideWindow");
 
@@ -164,7 +166,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         //{
         //    //
         //}
-        return true;
+        return runResult;
     }
 
     public async ValueTask<bool> ClearCurrentLoginUser(PlatformAccount platform)
@@ -385,25 +387,26 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
         {
             return KillPlatformProcessCore(platform);
         }
-        else
+
+        var processNames = GetProcessNames(platform);
+        if (!processNames.Any_Nullable())
+            return true;
+
+        try
         {
-            try
-            {
-                var processNames = GetProcessNames(platform);
-                if (processNames.Any_Nullable())
-                {
-                    var platformService = await IPlatformService.IPCRoot.Instance;
-                    var r = platformService.KillProcesses(processNames);
-                    return r ?? false;
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Error(nameof(BasicPlatformSwitcher), e, "KillPlatformProcess fail.");
-                return false;
-            }
+            var platformService = await IPlatformService.IPCRoot.Instance;
+            if (platformService.KillProcesses(processNames) == true)
+                return true;
         }
-        return true;
+        catch (Exception e)
+        {
+            Log.Error(nameof(BasicPlatformSwitcher), e, "KillPlatformProcess fail.");
+        }
+
+        // 与本进程直接结束进程（KillPlatformProcessCore）的失败提示保持一致，
+        // 否则非提权进程走 IPC 结束失败时用户完全收不到反馈
+        Toast.Show(ToastIcon.Error, AppResources.Error_EndProcessFailed_.Format(platform.FullName));
+        return false;
     }
 #else
     public ValueTask<bool> KillPlatformProcess(PlatformAccount platform)
@@ -415,7 +418,12 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
     public bool RunPlatformProcess(PlatformAccount platform, bool isAdmin)
     {
-        if (string.IsNullOrEmpty(platform.ExePath)) return false;
+        if (string.IsNullOrEmpty(platform.ExePath))
+        {
+            // 没有可执行文件路径时启动不了平台，不能静默返回 false
+            Toast.Show(ToastIcon.Error, AppResources.Error_IncorrectPlatformPathSelection_.Format(platform.FullName));
+            return false;
+        }
         try
         {
             using var _ = Process2.Start(platform.ExePath, platform.ExeExtraArgs, useShellExecute: true);
@@ -450,18 +458,23 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
     public async ValueTask<bool> CurrnetUserAdd(string name, PlatformAccount platform)
     {
+        // 平台没有声明唯一 Id 的读取方式时无法保存当前账号，原先静默返回 false
         if (string.IsNullOrEmpty(platform.UniqueIdPath))
+        {
+            Toast.Show(ToastIcon.Error, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
+        }
 
         // 账号名会被用作缓存目录名，并在删除账号时被递归删除，必须是单个安全的目录名
         if (!AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, name, out var localCachePath))
         {
-            Toast.Show(ToastIcon.Error, $"Invalid account name: {name}");
+            Toast.Show(ToastIcon.Error, AppResources.Plugin_IllegalAuthor);
             return false;
         }
 
         if (platform.IsExitBeforeInteract)
         {
+            // 结束进程失败时 KillPlatformProcess 已经给出提示
             var killResult = await KillPlatformProcess(platform);
             if (!killResult)
                 return false;
@@ -482,7 +495,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
         if (!platform.LoginFiles.Any_Nullable())
         {
-            Toast.Show(ToastIcon.Warning, "No data in platform: " + platform.FullName);
+            Toast.Show(ToastIcon.Warning, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
         }
 
@@ -499,7 +512,7 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
 
         if (string.IsNullOrEmpty(uniqueId))
         {
-            Toast.Show(ToastIcon.Warning, "No data in platform: " + platform.FullName);
+            Toast.Show(ToastIcon.Warning, AppResources.Error_CannotFindAccountFile_.Format(platform.FullName));
             return false;
         }
 
@@ -803,7 +816,9 @@ public sealed class BasicPlatformSwitcher : IPlatformSwitcher
             // 账号名不是安全的目录名时不能拼接路径，否则会递归删除缓存目录之外的用户目录
             if (AccountNameHelper.TryGetAccountCachePath(platform.PlatformLoginCache, account.AccountName, out var cachePath))
             {
-                PathHelper.RecursiveDelete(cachePath, false);
+                // 缓存目录删不掉时账号记录已经从 ids.json 移除，但残留文件要提示用户
+                if (!PathHelper.RecursiveDelete(cachePath, false))
+                    Toast.Show(ToastIcon.Warning, AppResources.Error_DelFileFailedRunning);
 
                 // Remove image
                 IPlatformService.Instance.FileTryDelete(Path.Combine(cachePath, "avatar.png"));

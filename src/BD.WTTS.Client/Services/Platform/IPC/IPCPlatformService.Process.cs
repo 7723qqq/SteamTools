@@ -84,8 +84,14 @@ partial interface IPCPlatformService
         }
         catch (Exception ex)
         {
-            Log.Error(nameof(IPCPlatformService), ex, "KillSteamProcess fail");
+            Log.Error(nameof(IPCPlatformService), ex, nameof(KillProcesses));
             return false;
+        }
+        finally
+        {
+            // 与 BasicPlatformSwitcher.KillPlatformProcessCore 保持一致，进程句柄必须释放
+            foreach (var process in processes)
+                process.Dispose();
         }
 
         return true;
