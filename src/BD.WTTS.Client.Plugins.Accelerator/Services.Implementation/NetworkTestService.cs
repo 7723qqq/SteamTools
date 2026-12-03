@@ -174,6 +174,11 @@ internal partial class NetworkTestService : INetworkTestService
     {
         HttpClient? ownedClient = null;
         var httpClient = httpClientFunc != null ? httpClientFunc() : sharedDefaultHttpClient;
+        // 工厂自建的 client 归本次调用所有，必须在 finally 里释放，否则连接与套接字会泄漏；
+        // 但工厂也可能直接返回进程级共享实例（TestDownloadSpeedAsync 就是这样传的），
+        // 释放它会关掉共享连接池，所以只有不是共享实例时才接管所有权。
+        if (!ReferenceEquals(httpClient, sharedDefaultHttpClient))
+            ownedClient = httpClient;
 
         try
         {
