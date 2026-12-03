@@ -77,14 +77,19 @@ public sealed class RP03DomainPatternBoundaryTest
     /// <summary>
     /// 拦截判定入口：后缀域名拿不到配置，精确域名与带路径仍然命中
     /// </summary>
+    /// <remarks>
+    /// <see cref="DomainPatternHelper.TryGetMatch{T}(KeyValuePair{DomainPattern, T}[], string, out T)"/>
+    /// 只接受按排序顺序物化好的数组（生产用的就是它，经由 <see cref="IEnumerable{T}"/> 取枚举器会装箱），
+    /// 这里与生产保持同一条路径。
+    /// </remarks>
     [Test]
     public void LookupDoesNotInterceptSuffixDomain()
     {
-        var configs = new Dictionary<DomainPattern, string>
+        var configs = new SortedDictionary<DomainPattern, string>
         {
             [new DomainPattern("store.steampowered.com")] = "store",
             [new DomainPattern("*.steamcommunity.com")] = "community",
-        };
+        }.ToArray();
 
         Assert.Multiple(() =>
         {

@@ -181,7 +181,12 @@ sealed partial class DnsInterceptor : IDnsInterceptor, IDisposable
 
         WinDivert.WinDivertHelperCalcChecksums(winDivertBuffer, packetLength, ref winDivertAddress, WinDivertChecksumHelperParam.All);
 
-        logger.LogInformation($"{domain} -> {loopback}");
+        // 每个被拦截的包都会走到这里。Release 下 Information 被过滤（最小级别 Error），
+        // 但插值字符串与 domain / loopback 的 ToString() 仍然会分配，先用 IsEnabled 守卫。
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation($"{domain} -> {loopback}");
+        }
     }
 
     static bool TryParseRequest(byte[] payload, [NotNullWhen(true)] out Request? request)
